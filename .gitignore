@@ -1,0 +1,6 @@
+build/
+cmake-build-*/
+.qtcreator/
+__pycache__/
+keys/index-private.pem
+keys/installer-signing

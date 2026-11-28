@@ -1,0 +1,29 @@
+1 ICON "@CARBIDEPM_ICON@"
+
+1 VERSIONINFO
+FILEVERSION @CARBIDEPM_VERSION_CSV@
+PRODUCTVERSION @CARBIDEPM_VERSION_CSV@
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "Comments", "https://carbide-x64.org/, https://github.com/niXman/carbide, https://github.com/niXman/carbide-pm, https://github.com/niXman/carbide-pkgconf"
+            VALUE "FileDescription", "Carbide package manager"
+            VALUE "FileVersion", "@PROJECT_VERSION@"
+            VALUE "ProductName", "carbide-pm"
+            VALUE "ProductVersion", "@PROJECT_VERSION@"
+            VALUE "LegalCopyright", "Copyright (c) 2025-2026, the Carbide project and Others"
+            VALUE "OriginalFilename", "carbide-pm.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
