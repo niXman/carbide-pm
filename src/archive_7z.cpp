@@ -271,29 +271,6 @@ bool find_file_index(
     return false;
 }
 
-struct out_string_alloc {
-    ISzAlloc vt;
-    std::string *out;
-};
-
-void *out_string_alloc_alloc(const ISzAlloc *p, size_t size) {
-    auto *self = reinterpret_cast<out_string_alloc *>(const_cast<ISzAlloc *>(p));
-    self->out->resize_and_overwrite(size, [](char *, std::size_t n) { return n; });
-
-    return self->out->data();
-}
-
-void out_string_alloc_free(const ISzAlloc *p, void *address) {
-    if ( !address ) {
-        return;
-    }
-
-    auto *self = reinterpret_cast<out_string_alloc *>(const_cast<ISzAlloc *>(p));
-    if ( self->out && address == self->out->data() ) {
-        self->out->clear();
-    }
-}
-
 /*************************************************************************************************/
 
 bool extract_file_to_buffer(
@@ -303,7 +280,6 @@ bool extract_file_to_buffer(
     ,std::string *error_message)
 {
     out_text->clear();
-    out_string_alloc alloc{{out_string_alloc_alloc, out_string_alloc_free}, out_text};
     UInt32 block_index = 0xFFFFFFFF;
     Byte *out_buffer = nullptr;
     size_t out_buffer_size = 0;
@@ -319,30 +295,36 @@ bool extract_file_to_buffer(
         ,&out_buffer_size
         ,&offset
         ,&out_size_processed
-        ,&alloc.vt
+        ,&g_alloc
         ,&g_alloc
     );
     if ( res != SZ_OK ) {
-        out_text->clear();
+        ISzAlloc_Free(&g_alloc, out_buffer);
         *error_message = "SzArEx_Extract failed, code=" + std::to_string(res);
 
         return false;
     }
 
-    if ( offset > out_text->size() || out_size_processed > out_text->size() - offset ) {
-        out_text->clear();
+    if ( out_buffer == nullptr && out_size_processed != 0 ) {
         *error_message = "extracted entry exceeds decode buffer";
 
         return false;
     }
 
-    if ( offset != 0 && out_size_processed != 0 ) {
-        ::memmove(out_text->data(), out_text->data() + offset, out_size_processed);
+    if ( out_size_processed != 0
+        && (offset > out_buffer_size || out_size_processed > out_buffer_size - offset) )
+    {
+        ISzAlloc_Free(&g_alloc, out_buffer);
+        *error_message = "extracted entry exceeds decode buffer";
+
+        return false;
     }
 
-    if ( out_size_processed != out_text->size() ) {
-        out_text->resize(out_size_processed);
-    }
+    out_text->assign(
+         reinterpret_cast<const char *>(out_buffer + offset)
+        ,out_size_processed
+    );
+    ISzAlloc_Free(&g_alloc, out_buffer);
 
     return true;
 }

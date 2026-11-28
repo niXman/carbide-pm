@@ -117,6 +117,7 @@ struct repository_entry {
     jsonrefl::value_t name;
     jsonrefl::value_t rule;
     jsonrefl::value_t artifact;
+    jsonrefl::value_t artifact_id;
     jsonrefl::value_t version;
     jsonrefl::value_t revision;
     jsonrefl::value_t description;

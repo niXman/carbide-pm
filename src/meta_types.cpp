@@ -114,6 +114,7 @@ JSONREFL_METADATA(
     ,name
     ,rule
     ,artifact
+    ,artifact_id
     ,version
     ,revision
     ,description
