@@ -473,6 +473,15 @@ void write_search_field(
 
 /*************************************************************************************************/
 
+enum class upgrade_one_status {
+     failed
+    ,noop
+    ,done
+    ,cancelled
+};
+
+/*************************************************************************************************/
+
 struct install_engine::impl {
 
     impl(
@@ -657,19 +666,19 @@ struct install_engine::impl {
         return true;
     }
 
-    bool run_upgrade_one(std::string_view package_name) {
+    upgrade_one_status run_upgrade_one(std::string_view package_name) {
         const auto resolved = resolve_package(m_index, package_name);
         if ( !resolved ) {
             std::cerr << "upgrade: " << package_name << ": " << resolved.error() << std::endl;
 
-            return false;
+            return upgrade_one_status::failed;
         }
 
         const auto *new_entry = *resolved;
         if ( is_installer_package(*new_entry) ) {
             std::cerr << installer_package_message(*new_entry) << std::endl;
 
-            return false;
+            return upgrade_one_status::failed;
         }
 
         meta_reader reader{packages_dir(m_tree)};
@@ -708,7 +717,7 @@ struct install_engine::impl {
         if ( old_roots.empty() ) {
             std::cerr << "not installed: " << package_name << std::endl;
 
-            return false;
+            return upgrade_one_status::failed;
         }
 
         std::deque<std::string> owned_keys;
@@ -807,7 +816,7 @@ struct install_engine::impl {
             if ( entry && is_installer_package(*entry) ) {
                 std::cerr << installer_package_message(*entry) << std::endl;
 
-                return false;
+                return upgrade_one_status::failed;
             }
         }
 
@@ -916,7 +925,7 @@ struct install_engine::impl {
             } catch ( const dep_cycle_error &ex ) {
                 std::cerr << "upgrade: " << package_name << ": " << ex.what() << std::endl;
 
-                return false;
+                return upgrade_one_status::failed;
             }
 
             std::reverse(remove_order.begin(), remove_order.end());
@@ -931,13 +940,11 @@ struct install_engine::impl {
         } catch ( const dep_cycle_error &ex ) {
             std::cerr << "upgrade: " << package_name << ": " << ex.what() << std::endl;
 
-            return false;
+            return upgrade_one_status::failed;
         }
 
         if ( remove_order.empty() && to_replace.empty() && to_install.empty() ) {
-            std::cout << "nothing to upgrade\n";
-
-            return true;
+            return upgrade_one_status::noop;
         }
 
         std::cout << "Upgrade in " << m_variant << "  (" << m_tree.string() << "):\n";
@@ -967,13 +974,13 @@ struct install_engine::impl {
         }
 
         if ( flag(m_opts.dryrun) ) {
-            return true;
+            return upgrade_one_status::done;
         }
 
         if ( !prompt_yes_no() ) {
             std::cout << "cancelled\n";
 
-            return true;
+            return upgrade_one_status::cancelled;
         }
 
         std::vector<std::string_view> flagged_rels = to_install;
@@ -982,7 +989,7 @@ struct install_engine::impl {
         if ( !confirm_detections(m_index, flagged_rels) ) {
             std::cerr << "cancelled" << std::endl;
 
-            return false;
+            return upgrade_one_status::cancelled;
         }
 
         const auto previous_hold = m_root / ".carbide-previous";
@@ -995,7 +1002,7 @@ struct install_engine::impl {
                 << ": " << hold_ec.message() << std::endl
             ;
 
-            return false;
+            return upgrade_one_status::failed;
         }
 
         std::vector<retired_archive> gone;
@@ -1041,7 +1048,7 @@ struct install_engine::impl {
             std::filesystem::remove_all(previous_hold, hold_ec);
             std::cerr << "cannot keep the previous archive: " << keep_failed << std::endl;
 
-            return false;
+            return upgrade_one_status::failed;
         }
 
         std::vector<std::string_view> fetch_rels;
@@ -1066,7 +1073,7 @@ struct install_engine::impl {
 
             std::filesystem::remove_all(previous_hold, hold_ec);
 
-            return false;
+            return upgrade_one_status::failed;
         }
 
         for ( const auto &item: gone ) {
@@ -1112,7 +1119,7 @@ struct install_engine::impl {
             std::filesystem::remove_all(previous_hold, hold_ec);
             std::cerr << unpack_error << std::endl;
 
-            return false;
+            return upgrade_one_status::failed;
         }
 
         for ( const auto &rel: remove_order ) {
@@ -1134,23 +1141,45 @@ struct install_engine::impl {
         if ( !write_installed(installed, &write_error) ) {
             std::cerr << write_error << std::endl;
 
-            return false;
+            return upgrade_one_status::failed;
         }
 
-        return true;
+        return upgrade_one_status::done;
     }
 
     bool run_upgrade(const std::vector<std::string_view> &package_names) {
+        std::vector<std::string> owned_names;
+        std::vector<std::string_view> names;
         if ( package_names.empty() ) {
-            std::cerr << "upgrade: no packages" << std::endl;
-
-            return false;
-        }
-
-        for ( const auto name: package_names ) {
-            if ( !run_upgrade_one(name) ) {
+            const auto roots = collect_installed_root_refs(false);
+            if ( !roots ) {
                 return false;
             }
+
+            if ( roots->empty() ) {
+                std::cout << "nothing to upgrade\n";
+
+                return true;
+            }
+
+            owned_names = std::move(*roots);
+            names.assign(owned_names.begin(), owned_names.end());
+        } else {
+            names.assign(package_names.begin(), package_names.end());
+        }
+
+        bool any_done = false;
+        for ( const auto name: names ) {
+            switch ( run_upgrade_one(name) ) {
+                case upgrade_one_status::failed: return false;
+                case upgrade_one_status::noop: break;
+                case upgrade_one_status::done: any_done = true; break;
+                case upgrade_one_status::cancelled: return true;
+            }
+        }
+
+        if ( !any_done ) {
+            std::cout << "nothing to upgrade\n";
         }
 
         return true;
@@ -2145,7 +2174,9 @@ private:
         return true;
     }
 
-    bool run_list_export() const {
+    std::optional<std::vector<std::string>> collect_installed_root_refs(
+        bool with_versions) const
+    {
         struct row {
             std::string_view path;
             std::string rule;
@@ -2187,7 +2218,7 @@ private:
             } catch ( const std::exception &ex ) {
                 std::cerr << rec.path << ": " << ex.what() << std::endl;
 
-                return false;
+                return std::nullopt;
             }
 
             if ( !info.rule.empty() && !info.artifact.empty() ) {
@@ -2225,10 +2256,7 @@ private:
             }
         }
 
-        const bool with_versions = flag(m_opts.with_versions);
-        std::vector<std::string> owned_lines;
-        std::vector<std::string_view> lines;
-        owned_lines.reserve(rows.size());
+        std::vector<std::string> lines;
         lines.reserve(rows.size());
         for ( const auto &info: rows ) {
             if ( depended.contains(info.path) ) {
@@ -2236,7 +2264,7 @@ private:
             }
 
             if ( info.ref.empty() ) {
-                lines.push_back(info.path);
+                lines.emplace_back(info.path);
 
                 continue;
             }
@@ -2250,20 +2278,29 @@ private:
             if ( info.version.empty() ) {
                 std::cerr << info.path << ": manifest has no version" << std::endl;
 
-                return false;
+                return std::nullopt;
             }
 
             std::string line;
             line += info.ref;
             line += '@';
             line += info.version;
-            owned_lines.push_back(std::move(line));
-            lines.push_back(owned_lines.back());
+            lines.push_back(std::move(line));
         }
 
         std::sort(lines.begin(), lines.end());
         lines.erase(std::unique(lines.begin(), lines.end()), lines.end());
-        for ( const auto line: lines ) {
+
+        return lines;
+    }
+
+    bool run_list_export() const {
+        const auto lines = collect_installed_root_refs(flag(m_opts.with_versions));
+        if ( !lines ) {
+            return false;
+        }
+
+        for ( const auto &line: *lines ) {
             std::cout << line << std::endl;
         }
 

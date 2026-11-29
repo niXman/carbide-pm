@@ -54,7 +54,6 @@
 bool command_needs_package(carbide::pm::command cmd) noexcept {
     return cmd == carbide::pm::command::install
         || cmd == carbide::pm::command::uninstall
-        || cmd == carbide::pm::command::upgrade
         || cmd == carbide::pm::command::plan
         || cmd == carbide::pm::command::search
     ;
@@ -67,7 +66,7 @@ void print_usage(const char *argv0) {
         << "  " << argv0 << " install <package>... [options]\n"
         << "  " << argv0 << " install --from=<file> [options]\n"
         << "  " << argv0 << " uninstall <package>... [options]\n"
-        << "  " << argv0 << " upgrade <package>... [options]\n"
+        << "  " << argv0 << " upgrade [package]... [options]\n"
         << "  " << argv0 << " plan <package>... [options]\n"
         << "  " << argv0 << " search <text> [options]\n"
         << "  " << argv0 << " update [--myself] [options]\n"
