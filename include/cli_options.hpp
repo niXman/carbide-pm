@@ -88,7 +88,7 @@ struct global_options: cmdargs::kwords_group {
     CMDARGS_OPTION(export_list, bool, "Print installed roots as install arguments", optional, name_("export"), not_(installed, available));
     CMDARGS_OPTION(with_versions, bool, "Append @version to --export lines", optional, name_("versions"), and_(export_list));
     CMDARGS_OPTION(from_file, std::string_view, "Install packages from a file; - reads stdin", optional, name_("from"), not_(package));
-    CMDARGS_OPTION(myself, bool, "Replace this carbide-pm.exe from the index", optional, not_(package));
+    CMDARGS_OPTION(myself, bool, "Replace this carbide-pm.exe (implies --static)", optional, not_(package));
     CMDARGS_OPTION_HELP();
 };
 

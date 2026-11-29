@@ -82,7 +82,7 @@ void print_usage(const char *argv0) {
         << "  --export          print installed roots as install arguments\n"
         << "  --versions        append @version to --export lines\n"
         << "  --from=FILE       install the packages in FILE; - reads stdin\n"
-        << "  --myself          replace this carbide-pm.exe from the index\n"
+        << "  --myself          replace this carbide-pm.exe (implies --static)\n"
         << "  --help / -h       show help\n"
         << std::endl
     ;
@@ -127,6 +127,12 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
+    if ( myself && args.is_set(opts.is_shared) && args.get(opts.is_shared) ) {
+        std::cerr << "--myself uses the static tree" << std::endl;
+
+        return EXIT_FAILURE;
+    }
+
     if ( has_from && args.get(opts.from_file).empty() ) {
         std::cerr << "--from needs a file path" << std::endl;
 
@@ -148,7 +154,7 @@ int main(int argc, char **argv) {
 
     try {
         const auto view = cmdargs::make_view(args, opts);
-        const bool is_static = view.is_static.value_or(false);
+        const bool is_static = myself || view.is_static.value_or(false);
         const auto variant = is_static
             ? carbide::pm::variant_static()
             : carbide::pm::variant_shared()
