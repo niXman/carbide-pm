@@ -47,6 +47,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 /*************************************************************************************************/
@@ -163,7 +164,56 @@ int main(int argc, char **argv) {
 
         carbide::pm::discard_replaced_executable(argv[0]);
         const auto root = carbide::pm::detect_root(argv[0]);
+        if ( const auto links = carbide::pm::ensure_installer_hardlinks(root); !links ) {
+            std::cerr << links.error() << std::endl;
+
+            return EXIT_FAILURE;
+        }
+
         const auto tree = carbide::pm::tree_path(root, variant);
+        const bool repo_set = view.repo.has_value();
+        const auto repo = carbide::pm::resolve_repo_url(
+             variant
+            ,repo_set
+            ,view.repo.value_or(std::string_view{})
+        );
+
+        std::string stamp_notice;
+        std::thread stamp_thread;
+        if ( cmd != carbide::pm::command::update ) {
+            stamp_thread = std::thread{
+                [
+                     &stamp_notice
+                    ,archive = carbide::pm::index_archive_path(tree)
+                    ,repo = std::string{repo}
+                    ,variant = std::string{variant}
+                ] {
+                    if ( auto notice = carbide::pm::probe_remote_index_stamp(
+                         archive
+                        ,repo
+                        ,variant
+                    ) )
+                    {
+                        stamp_notice = std::move(*notice);
+                    }
+                }
+            };
+        }
+
+        struct stamp_join {
+            std::thread &thread;
+            std::string &notice;
+
+            ~stamp_join() {
+                if ( thread.joinable() ) {
+                    thread.join();
+                }
+
+                if ( !notice.empty() ) {
+                    std::cerr << notice << std::endl;
+                }
+            }
+        } join_stamp{stamp_thread, stamp_notice};
 
         carbide::pm::tree_lock lock;
         const auto locked = lock.try_acquire(tree);
@@ -179,12 +229,6 @@ int main(int argc, char **argv) {
                 return carbide::pm::repository_index{};
             }
 
-            const bool repo_set = view.repo.has_value();
-            const auto repo = carbide::pm::resolve_repo_url(
-                 variant
-                ,repo_set
-                ,view.repo.value_or(std::string_view{})
-            );
             auto loaded = carbide::pm::load_tree_index(
                  tree
                 ,variant

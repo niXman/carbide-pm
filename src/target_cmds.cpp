@@ -1446,6 +1446,10 @@ int exec_one(
     }
 
     case command_kind::link: {
+        if ( const int src_rc = guard_path(prefix, cmd.args[0], false, detail); src_rc != 0 ) {
+            return src_rc;
+        }
+
         const std::string parent = parent_rel(cmd.args[1]);
         if ( !parent.empty() ) {
             if ( const int rc = guard_path(prefix, parent, false, detail); rc != 0 ) {
@@ -1453,23 +1457,38 @@ int exec_one(
             }
         }
 
-        const auto wanted = std::filesystem::path{cmd.args[0]}.lexically_relative(
-            parent.empty() ? std::filesystem::path{"."} : std::filesystem::path{parent}
-        );
-        std::filesystem::path existing;
-        const int have = fops::readlink(full(cmd.args[1]), &existing);
-        if ( have == 0 ) {
-            if ( existing == wanted ) {
+        const auto src = full(cmd.args[0]);
+        const auto dst = full(cmd.args[1]);
+        std::error_code ec;
+        if ( std::filesystem::exists(dst, ec) ) {
+            if ( ec ) {
+                return ec.value();
+            }
+
+            if ( std::filesystem::exists(src, ec)
+                && std::filesystem::equivalent(src, dst, ec) )
+            {
                 return 0;
             }
 
-            *detail = "symlink";
+            int rc = fops::rm(dst, true);
+            if ( rc != 0 && rc != ENOENT ) {
+                auto retired = dst;
+                retired += ".old";
+                fops::rm(retired, true);
+                rc = fops::mv(dst, retired, true);
+                if ( rc != 0 ) {
+                    note_errno(rc, detail);
 
-            return ELOOP;
+                    return rc;
+                }
+            }
+        } else if ( ec ) {
+            return ec.value();
         }
 
         const shot snap = take_shot(prefix, cmd.args[1]);
-        const int rc = fops::link(wanted, full(cmd.args[1]));
+        const int rc = fops::link(src, dst);
         commit_shot(snap, created);
         note_errno(rc, detail);
 

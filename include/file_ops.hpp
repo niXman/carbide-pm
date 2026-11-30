@@ -59,7 +59,9 @@ int mv(
 // file, symlink, or an empty directory.
 int rm(const std::filesystem::path &path, bool force = false);
 
-int link(const std::filesystem::path &target, const std::filesystem::path &link_path);
+int link(const std::filesystem::path &existing, const std::filesystem::path &new_path);
+
+int symlink(const std::filesystem::path &target, const std::filesystem::path &link_path);
 
 // 0 writes the target. ENOENT if the path is missing. EINVAL if it is not a symlink.
 int readlink(const std::filesystem::path &link_path, std::filesystem::path *target);

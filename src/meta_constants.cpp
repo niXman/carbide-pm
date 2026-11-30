@@ -43,6 +43,7 @@ constexpr char k_archive_meta_name[] = "CARBIDE-X64.json";
 constexpr char k_repository_index_file[] = "index.json";
 constexpr char k_repository_index_archive[] = "index.7z";
 constexpr char k_repository_index_signature[] = "index.7z.sig";
+constexpr char k_repository_index_stamp[] = "index.stamp";
 constexpr char k_variant_shared[] = "shared";
 constexpr char k_variant_static[] = "static";
 
@@ -55,6 +56,8 @@ std::string_view repository_index_file() noexcept { return k_repository_index_fi
 std::string_view repository_index_archive() noexcept { return k_repository_index_archive; }
 
 std::string_view repository_index_signature() noexcept { return k_repository_index_signature; }
+
+std::string_view repository_index_stamp() noexcept { return k_repository_index_stamp; }
 
 std::string_view variant_shared() noexcept { return k_variant_shared; }
 

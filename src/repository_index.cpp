@@ -283,6 +283,14 @@ std::string repository_index_signature_url(std::string_view repo_url) {
     return join_url(repo_url, repository_index_signature());
 }
 
+std::string repository_index_stamp_url(std::string_view repo_url) {
+    if ( repo_url.empty() ) {
+        return std::string{repository_index_stamp()};
+    }
+
+    return join_url(repo_url, repository_index_stamp());
+}
+
 std::string_view resolve_repo_url(
      std::string_view variant
     ,bool repo_flag_set
@@ -401,8 +409,10 @@ bool save_signed_index(
 
     const auto archive_path = index_archive_path(tree);
     const auto signature_path = index_signature_path(tree);
+    const auto stamp_path = index_stamp_path(tree);
     const auto archive_tmp = std::filesystem::path{archive_path.string() + ".tmp"};
     const auto signature_tmp = std::filesystem::path{signature_path.string() + ".tmp"};
+    const auto stamp_tmp = std::filesystem::path{stamp_path.string() + ".tmp"};
     if ( !write_binary_file(archive_tmp, archive_bytes) ) {
         return false;
     }
@@ -413,20 +423,119 @@ bool save_signed_index(
         return false;
     }
 
-    if ( !replace_file(archive_tmp, archive_path) ) {
+    const auto digest = file_sha256_hex(archive_tmp);
+    if ( !digest ) {
         std::filesystem::remove(archive_tmp, ec);
         std::filesystem::remove(signature_tmp, ec);
 
         return false;
     }
 
+    if ( !write_binary_file(stamp_tmp, *digest + '\n') ) {
+        std::filesystem::remove(archive_tmp, ec);
+        std::filesystem::remove(signature_tmp, ec);
+        std::filesystem::remove(stamp_tmp, ec);
+
+        return false;
+    }
+
+    if ( !replace_file(archive_tmp, archive_path) ) {
+        std::filesystem::remove(archive_tmp, ec);
+        std::filesystem::remove(signature_tmp, ec);
+        std::filesystem::remove(stamp_tmp, ec);
+
+        return false;
+    }
+
     if ( !replace_file(signature_tmp, signature_path) ) {
         std::filesystem::remove(signature_tmp, ec);
+        std::filesystem::remove(stamp_tmp, ec);
+
+        return false;
+    }
+
+    if ( !replace_file(stamp_tmp, stamp_path) ) {
+        std::filesystem::remove(stamp_tmp, ec);
 
         return false;
     }
 
     return true;
+}
+
+static bool is_sha256_hex(std::string_view text) noexcept {
+    if ( text.size() != 64 ) {
+        return false;
+    }
+
+    for ( const unsigned char ch: text ) {
+        const bool ok = ( ch >= '0' && ch <= '9' ) || ( ch >= 'a' && ch <= 'f' );
+        if ( !ok ) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static std::string trim_ascii_ws(std::string text) {
+    const auto not_ws = [](unsigned char ch) {
+        return ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n';
+    };
+    while ( !text.empty() && !not_ws(static_cast<unsigned char>(text.back())) ) {
+        text.pop_back();
+    }
+
+    std::size_t i = 0;
+    while ( i < text.size() && !not_ws(static_cast<unsigned char>(text[i])) ) {
+        ++i;
+    }
+
+    return text.substr(i);
+}
+
+std::optional<std::string> probe_remote_index_stamp(
+     const std::filesystem::path &local_index_archive
+    ,std::string_view repo_url
+    ,std::string_view variant)
+{
+    std::error_code ec;
+    if ( !std::filesystem::is_regular_file(local_index_archive, ec) ) {
+        return std::nullopt;
+    }
+
+    if ( repo_url.empty() || repo_url.back() != '/' ) {
+        return std::nullopt;
+    }
+
+    const auto local = file_sha256_hex(local_index_archive);
+    if ( !local ) {
+        return std::nullopt;
+    }
+
+    std::string remote_body;
+    const auto got = http_get_to_string(repository_index_stamp_url(repo_url), &remote_body);
+    if ( !got.ok ) {
+        return std::nullopt;
+    }
+
+    auto remote = trim_ascii_ws(std::move(remote_body));
+    for ( char &ch: remote ) {
+        if ( ch >= 'A' && ch <= 'F' ) {
+            ch = static_cast<char>(ch - 'A' + 'a');
+        }
+    }
+
+    if ( !is_sha256_hex(remote) || remote == *local ) {
+        return std::nullopt;
+    }
+
+    std::string message{"index on the server is newer; run: carbide-pm update"};
+    if ( variant == variant_static() ) {
+        message += " --static";
+    }
+
+    return message;
 }
 
 std::expected<const repository_entry*, std::string> resolve_package(

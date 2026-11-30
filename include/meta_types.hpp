@@ -147,6 +147,7 @@ std::string_view archive_meta_name() noexcept;
 std::string_view repository_index_file() noexcept;
 std::string_view repository_index_archive() noexcept;
 std::string_view repository_index_signature() noexcept;
+std::string_view repository_index_stamp() noexcept;
 std::string_view variant_shared() noexcept;
 std::string_view variant_static() noexcept;
 

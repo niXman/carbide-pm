@@ -1292,12 +1292,8 @@ struct install_engine::impl {
             return false;
         }
 
-        auto exe = executable_path(m_argv0);
-        if ( exe.is_relative() ) {
-            exe = std::filesystem::absolute(exe);
-        }
-
-        const auto replaced = replace_executable(exe, *payload);
+        const auto canonical = m_root / "carbide-pm.exe";
+        const auto replaced = replace_executable(canonical, *payload);
         if ( !replaced ) {
             std::cerr << replaced.error() << std::endl;
 
@@ -1316,7 +1312,7 @@ struct install_engine::impl {
         target_cmd_failure failure;
         std::vector<std::filesystem::path> created;
         const int commands = run_target_commands(
-             exe.parent_path()
+             m_root
             ,m_root
             ,lines
             ,&failure

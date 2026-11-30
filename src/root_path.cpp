@@ -120,10 +120,86 @@ std::filesystem::path absolute_executable(const char *argv0) {
 /*************************************************************************************************/
 
 void discard_replaced_executable(const char *argv0) {
-    auto previous = absolute_executable(argv0);
-    previous += ".old";
     std::error_code ec;
+    const auto exe = absolute_executable(argv0);
+    auto previous = exe;
+    previous += ".old";
     std::filesystem::remove(previous, ec);
+
+    const auto root = root_from_executable(exe);
+    for ( const auto &rel: {
+         std::filesystem::path{"carbide-pm.exe.old"}
+        ,std::filesystem::path{"shared"} / "bin" / "carbide-pm.exe.old"
+        ,std::filesystem::path{"static"} / "bin" / "carbide-pm.exe.old"
+    } )
+    {
+        std::filesystem::remove(root / rel, ec);
+    }
+}
+
+std::expected<void, std::string> ensure_installer_hardlinks(
+    const std::filesystem::path &root)
+{
+    const auto canonical = root / "carbide-pm.exe";
+    std::error_code ec;
+    if ( !std::filesystem::is_regular_file(canonical, ec) ) {
+        return std::unexpected{"missing " + canonical.string()};
+    }
+
+    for ( const auto *variant: {"shared", "static"} ) {
+        const auto bin = root / variant / "bin";
+        const auto link_path = bin / "carbide-pm.exe";
+
+        std::filesystem::create_directories(bin, ec);
+        if ( ec ) {
+            return std::unexpected{
+                "cannot create " + bin.string() + ": " + ec.message()
+            };
+        }
+
+        if ( std::filesystem::exists(link_path, ec) ) {
+            if ( ec ) {
+                return std::unexpected{
+                    "cannot stat " + link_path.string() + ": " + ec.message()
+                };
+            }
+
+            if ( std::filesystem::equivalent(canonical, link_path, ec) ) {
+                continue;
+            }
+
+            std::filesystem::remove(link_path, ec);
+            if ( std::filesystem::exists(link_path, ec) ) {
+                auto retired = link_path;
+                retired += ".old";
+                std::filesystem::remove(retired, ec);
+                ec.clear();
+                std::filesystem::rename(link_path, retired, ec);
+                if ( ec ) {
+                    return std::unexpected{
+                        "cannot replace " + link_path.string() + ": " + ec.message()
+                    };
+                }
+            } else if ( ec ) {
+                return std::unexpected{
+                    "cannot remove " + link_path.string() + ": " + ec.message()
+                };
+            }
+        } else if ( ec ) {
+            return std::unexpected{
+                "cannot stat " + link_path.string() + ": " + ec.message()
+            };
+        }
+
+        if ( const int rc = fops::link(canonical, link_path); rc != 0 ) {
+            return std::unexpected{
+                "cannot hardlink " + link_path.string() + ": "
+                    + std::system_category().message(rc)
+            };
+        }
+    }
+
+    return {};
 }
 
 std::filesystem::path root_from_executable(const std::filesystem::path &exe) {
@@ -141,14 +217,7 @@ std::filesystem::path root_from_executable(const std::filesystem::path &exe) {
         return root;
     }
 
-    std::string message;
-    message += exe.filename().string();
-    message += " in ";
-    message += variant.string();
-    message += "/bin is a package file. Run ";
-    message += (variant_dir.parent_path() / exe.filename()).string();
-
-    throw std::runtime_error{std::move(message)};
+    return variant_dir.parent_path();
 }
 
 std::filesystem::path detect_root(const char *argv0)
@@ -229,6 +298,9 @@ std::filesystem::path index_archive_path(const std::filesystem::path &tree)
 
 std::filesystem::path index_signature_path(const std::filesystem::path &tree)
 { return tree / repository_index_signature(); }
+
+std::filesystem::path index_stamp_path(const std::filesystem::path &tree)
+{ return tree / repository_index_stamp(); }
 
 std::filesystem::path lock_file_path(const std::filesystem::path &tree)
 { return tree / ".lock"; }

@@ -48,6 +48,10 @@ std::filesystem::path detect_root(const char *argv0);
 
 void discard_replaced_executable(const char *argv0);
 
+std::expected<void, std::string> ensure_installer_hardlinks(
+    const std::filesystem::path &root
+);
+
 std::filesystem::path root_from_executable(const std::filesystem::path &exe);
 
 std::expected<void, std::string> replace_executable(
@@ -64,6 +68,7 @@ std::filesystem::path packages_dir(const std::filesystem::path &tree);
 std::filesystem::path installed_list_path(const std::filesystem::path &tree);
 std::filesystem::path index_archive_path(const std::filesystem::path &tree);
 std::filesystem::path index_signature_path(const std::filesystem::path &tree);
+std::filesystem::path index_stamp_path(const std::filesystem::path &tree);
 std::filesystem::path lock_file_path(const std::filesystem::path &tree);
 
 /*************************************************************************************************/

@@ -71,10 +71,23 @@ std::wstring windows_link_target(const std::filesystem::path &target) {
 
 #endif
 
-// libstdc++ returns ENOSYS for symlinks on Windows before GCC 17.
 #if !defined(_WIN32) || (defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 17)
 
-int link(const std::filesystem::path &target, const std::filesystem::path &link_path) {
+int link(const std::filesystem::path &existing, const std::filesystem::path &new_path) {
+    std::error_code ec;
+#ifdef _WIN32
+    std::filesystem::create_hard_link(windows_link_target(existing), new_path, ec);
+#else
+    std::filesystem::create_hard_link(existing, new_path, ec);
+#endif
+    if ( ec ) {
+        return ec.value();
+    }
+
+    return 0;
+}
+
+int symlink(const std::filesystem::path &target, const std::filesystem::path &link_path) {
     std::error_code ec;
 #ifdef _WIN32
     std::filesystem::create_symlink(windows_link_target(target), link_path, ec);
@@ -204,7 +217,17 @@ std::filesystem::path reparse_name(
     return std::filesystem::path{std::wstring{chars, count}};
 }
 
-int link(const std::filesystem::path &target, const std::filesystem::path &link_path) {
+int link(const std::filesystem::path &existing, const std::filesystem::path &new_path) {
+    const auto neu = new_path.wstring();
+    const auto old = windows_link_target(existing);
+    if ( ::CreateHardLinkW(neu.c_str(), old.c_str(), nullptr) ) {
+        return 0;
+    }
+
+    return win32_error(::GetLastError());
+}
+
+int symlink(const std::filesystem::path &target, const std::filesystem::path &link_path) {
     const auto to = windows_link_target(target);
     const auto at = link_path.wstring();
     auto created = ::CreateSymbolicLinkW(
@@ -484,7 +507,7 @@ int copy_entry(const std::filesystem::path &src, const std::filesystem::path &ds
     std::filesystem::path target;
     const int kind = readlink(src, &target);
     if ( kind == 0 ) {
-        return link(target, dst);
+        return symlink(target, dst);
     }
 
     if ( kind != EINVAL ) {

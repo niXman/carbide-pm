@@ -47,6 +47,13 @@ namespace carbide::pm {
 
 std::string repository_index_url(std::string_view repo_url);
 std::string repository_index_signature_url(std::string_view repo_url);
+std::string repository_index_stamp_url(std::string_view repo_url);
+
+std::optional<std::string> probe_remote_index_stamp(
+     const std::filesystem::path &local_index_archive
+    ,std::string_view repo_url
+    ,std::string_view variant
+);
 
 std::string_view resolve_repo_url(
      std::string_view variant
