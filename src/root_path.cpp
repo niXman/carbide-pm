@@ -129,8 +129,8 @@ void discard_replaced_executable(const char *argv0) {
     const auto root = root_from_executable(exe);
     for ( const auto &rel: {
          std::filesystem::path{"carbide-pm.exe.old"}
-        ,std::filesystem::path{"shared"} / "bin" / "carbide-pm.exe.old"
-        ,std::filesystem::path{"static"} / "bin" / "carbide-pm.exe.old"
+        ,std::filesystem::path{"shared"} / "bin" / "cpm.exe.old"
+        ,std::filesystem::path{"static"} / "bin" / "cpm.exe.old"
     } )
     {
         std::filesystem::remove(root / rel, ec);
@@ -148,7 +148,7 @@ std::expected<void, std::string> ensure_installer_hardlinks(
 
     for ( const auto *variant: {"shared", "static"} ) {
         const auto bin = root / variant / "bin";
-        const auto link_path = bin / "carbide-pm.exe";
+        const auto link_path = bin / "cpm.exe";
 
         std::filesystem::create_directories(bin, ec);
         if ( ec ) {
@@ -164,7 +164,9 @@ std::expected<void, std::string> ensure_installer_hardlinks(
                 };
             }
 
-            if ( std::filesystem::equivalent(canonical, link_path, ec) ) {
+            if ( !std::filesystem::is_symlink(link_path, ec)
+                && std::filesystem::equivalent(canonical, link_path, ec) )
+            {
                 continue;
             }
 
