@@ -53,6 +53,7 @@
 #include <jsonrefl/jsonrefl.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -104,7 +105,9 @@ struct plan_report {
     std::uint64_t cache_hit_bytes{};
     std::uint64_t to_download_bytes{};
     std::size_t to_download_count{};
+    std::size_t conflict_check_skipped{};
     std::vector<std::string> install_order;
+    std::vector<std::string> conflicts;
     std::vector<plan_root> roots;
 };
 
@@ -120,7 +123,9 @@ JSONREFL_METADATA(
     ,cache_hit_bytes
     ,to_download_bytes
     ,to_download_count
+    ,conflict_check_skipped
     ,install_order
+    ,conflicts
 );
 
 std::string to_json(const plan_report &report)
@@ -519,7 +524,7 @@ struct install_engine::impl {
             print_plan(*report);
         }
 
-        return true;
+        return report->conflicts.empty() || flag(m_opts.force);
     }
 
     bool run_install(const std::vector<std::string_view> &package_names)
@@ -1104,7 +1109,7 @@ struct install_engine::impl {
 
         std::string unpack_error;
         std::vector<installed_record> made;
-        if ( !unpack_run_commands(pending_unpack, &kept, &made, &unpack_error) ) {
+        auto restore_upgrade = [&]() {
             std::vector<std::string> restore_order;
             restore_order.reserve(remove_order.size() + to_replace.size());
             for ( std::size_t i = remove_order.size(); i > 0; --i ) {
@@ -1117,6 +1122,17 @@ struct install_engine::impl {
 
             restore_previous(gone, restore_order, &unpack_error);
             std::filesystem::remove_all(previous_hold, hold_ec);
+        };
+
+        if ( !check_unpack_conflicts(pending_unpack, &kept, &unpack_error) ) {
+            restore_upgrade();
+            std::cerr << unpack_error << std::endl;
+
+            return upgrade_one_status::failed;
+        }
+
+        if ( !unpack_run_commands(pending_unpack, &kept, &made, &unpack_error) ) {
+            restore_upgrade();
             std::cerr << unpack_error << std::endl;
 
             return upgrade_one_status::failed;
@@ -1317,6 +1333,10 @@ struct install_engine::impl {
             ,lines
             ,&failure
             ,&created
+            ,nullptr
+            ,nullptr
+            ,nullptr
+            ,true
         );
         if ( commands != 0 ) {
             std::cerr
@@ -1551,6 +1571,8 @@ private:
             }
         }
 
+        fill_plan_conflicts(&report);
+
         return report;
     }
 
@@ -1568,6 +1590,12 @@ private:
             norm.erase(0, 2);
         }
 
+#ifdef _WIN32
+        std::ranges::transform(norm, norm.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+#endif
+
         return norm;
     }
 
@@ -1578,7 +1606,7 @@ private:
             rel.erase(0, 2);
         }
 
-        return rel;
+        return canonical_rel(rel);
     }
 
     void remember_files(
@@ -1594,6 +1622,253 @@ private:
             }
         } catch ( const std::exception & ) {
         }
+    }
+
+    bool claimed_paths_from_entry(
+         const repository_entry &entry
+        ,std::vector<std::string> *out) const
+    {
+        if ( out == nullptr ) {
+            return false;
+        }
+
+        out->clear();
+        out->reserve(entry.files.size());
+        for ( const auto &item: entry.files ) {
+            auto text = std::string{item.to_string_view()};
+            if ( !text.empty() ) {
+                out->push_back(std::move(text));
+            }
+        }
+
+        std::vector<std::string_view> lines;
+        lines.reserve(entry.target_cmds.size());
+        for ( const auto &item: entry.target_cmds ) {
+            const auto text = item.to_string_view();
+            if ( !text.empty() ) {
+                lines.push_back(text);
+            }
+        }
+
+        collect_link_destinations(lines, out);
+
+        return true;
+    }
+
+    bool try_claimed_paths(std::string_view rel, std::vector<std::string> *out) const {
+        if ( out == nullptr ) {
+            return false;
+        }
+
+        out->clear();
+        try {
+            meta_reader reader{packages_dir(m_tree)};
+            *out = reader.read_files_list(rel);
+            const auto cmd_lines = read_command_lines(rel);
+            std::vector<std::string_view> views;
+            views.reserve(cmd_lines.size());
+            for ( const auto &line: cmd_lines ) {
+                views.emplace_back(line);
+            }
+
+            collect_link_destinations(views, out);
+
+            return true;
+        } catch ( const std::exception & ) {
+            out->clear();
+        }
+
+        const auto *entry = find_entry(m_index, rel);
+        if ( entry == nullptr ) {
+            return false;
+        }
+
+        return claimed_paths_from_entry(*entry, out);
+    }
+
+    // canon path -> installed archive rel that owns it.
+    std::unordered_map<std::string, std::string>
+    build_ownership_map(const std::vector<installed_record> &installed) const {
+        std::unordered_map<std::string, std::string> owned;
+        owned.reserve(installed.size() * 8);
+
+        for ( const auto &rec: installed ) {
+            std::vector<std::string> paths;
+            bool got = false;
+
+            if ( const auto *entry = find_entry(m_index, rec.path) ) {
+                got = claimed_paths_from_entry(*entry, &paths);
+            }
+
+            if ( !got ) {
+                got = try_claimed_paths(rec.path, &paths);
+            }
+
+            if ( !got ) {
+                paths.clear();
+            }
+
+            for ( const auto &made: rec.created ) {
+                if ( !made.empty() ) {
+                    paths.push_back(made);
+                }
+            }
+
+            for ( const auto &path: paths ) {
+                if ( path.empty() ) {
+                    continue;
+                }
+
+                owned.insert_or_assign(canonical_rel(path), rec.path);
+            }
+        }
+
+        return owned;
+    }
+
+    static std::string conflict_line(
+         std::string_view package
+        ,std::string_view path
+        ,const std::unordered_map<std::string, std::string> &owned
+        ,std::string_view also_claimed_by = {})
+    {
+        std::string line;
+        line.reserve(package.size() + path.size() + 64);
+        line.append(package);
+        line.append(": ");
+        line.append(path);
+
+        if ( !also_claimed_by.empty() ) {
+            line.append(" (also claimed by ");
+            line.append(also_claimed_by);
+            line.push_back(')');
+
+            return line;
+        }
+
+        const auto it = owned.find(std::string{path});
+        if ( it != owned.end() && it->second != package ) {
+            line.append(" (owned by ");
+            line.append(it->second);
+            line.push_back(')');
+        }
+
+        return line;
+    }
+
+    void fill_plan_conflicts(plan_report *report) const {
+        if ( report == nullptr || flag(m_opts.force) ) {
+            return;
+        }
+
+        report->conflicts.clear();
+        report->conflict_check_skipped = 0;
+
+        const auto owned = build_ownership_map(read_installed());
+        std::unordered_map<std::string, std::string_view> claimed;
+        claimed.reserve(report->install_order.size() * 8);
+
+        for ( const auto &rel: report->install_order ) {
+            std::vector<std::string> paths;
+            bool got = false;
+
+            if ( const auto *entry = find_entry(m_index, rel) ) {
+                got = claimed_paths_from_entry(*entry, &paths);
+            }
+
+            if ( !got ) {
+                ++report->conflict_check_skipped;
+
+                continue;
+            }
+
+            for ( const auto &path: paths ) {
+                if ( path.empty() ) {
+                    continue;
+                }
+
+                const auto canon = canonical_rel(path);
+                const auto [it, inserted] = claimed.emplace(canon, rel);
+                if ( !inserted && it->second != rel ) {
+                    report->conflicts.push_back(
+                        conflict_line(rel, canon, owned, it->second)
+                    );
+
+                    continue;
+                }
+
+                const auto abs = (m_tree / canon).lexically_normal();
+                std::error_code ec;
+                if ( !std::filesystem::exists(abs, ec) || ec ) {
+                    continue;
+                }
+
+                report->conflicts.push_back(conflict_line(rel, canon, owned));
+            }
+        }
+    }
+
+    bool check_unpack_conflicts(
+         std::span<const std::string_view> rels
+        ,const std::unordered_set<std::string> *kept
+        ,std::string *error) const
+    {
+        if ( flag(m_opts.force) ) {
+            return true;
+        }
+
+        const auto owned = build_ownership_map(read_installed());
+        std::vector<std::string> conflicts;
+        std::unordered_map<std::string, std::string_view> claimed;
+        claimed.reserve(rels.size() * 8);
+
+        for ( const auto rel: rels ) {
+            std::vector<std::string> paths;
+            if ( !try_claimed_paths(rel, &paths) ) {
+                *error = std::string{rel};
+                *error += ": cannot read claimed paths";
+
+                return false;
+            }
+
+            for ( const auto &path: paths ) {
+                if ( path.empty() ) {
+                    continue;
+                }
+
+                const auto canon = canonical_rel(path);
+                if ( kept != nullptr && kept->contains(canon) ) {
+                    continue;
+                }
+
+                const auto [it, inserted] = claimed.emplace(canon, rel);
+                if ( !inserted && it->second != rel ) {
+                    conflicts.push_back(conflict_line(rel, canon, owned, it->second));
+
+                    continue;
+                }
+
+                const auto abs = (m_tree / canon).lexically_normal();
+                std::error_code ec;
+                if ( !std::filesystem::exists(abs, ec) || ec ) {
+                    continue;
+                }
+
+                conflicts.push_back(conflict_line(rel, canon, owned));
+            }
+        }
+
+        if ( conflicts.empty() ) {
+            return true;
+        }
+
+        *error = "file conflict (use --force to overwrite):";
+        for ( const auto &item: conflicts ) {
+            *error += "\n  ";
+            *error += item;
+        }
+
+        return false;
     }
 
     void remove_listed_files(const std::vector<std::string> &rels) const {
@@ -1735,6 +2010,7 @@ private:
                 ,kept
                 ,&saved
                 ,&hold
+                ,flag(m_opts.force)
             );
             created.insert(created.end(), just.begin(), just.end());
             if ( rc != 0 ) {
@@ -1828,7 +2104,17 @@ private:
 
             target_cmd_failure failure;
             std::vector<std::filesystem::path> made;
-            const int rc = run_target_commands(m_tree, m_root, lines, &failure, &made);
+            const int rc = run_target_commands(
+                 m_tree
+                ,m_root
+                ,lines
+                ,&failure
+                ,&made
+                ,nullptr
+                ,nullptr
+                ,nullptr
+                ,flag(m_opts.force)
+            );
             if ( rc != 0 ) {
                 *error += "\n";
                 *error += rel;
@@ -1871,7 +2157,11 @@ private:
         }
 
         if ( flag(m_opts.dryrun) ) {
-            return true;
+            return report->conflicts.empty() || flag(m_opts.force);
+        }
+
+        if ( !report->conflicts.empty() && !flag(m_opts.force) ) {
+            return false;
         }
 
         if ( !prompt_yes_no() ) {
@@ -1911,6 +2201,12 @@ private:
 
         std::string unpack_error;
         std::vector<installed_record> made;
+        if ( !check_unpack_conflicts(pending_unpack, &kept, &unpack_error) ) {
+            std::cerr << unpack_error << std::endl;
+
+            return false;
+        }
+
         if ( !unpack_run_commands(pending_unpack, &kept, &made, &unpack_error) ) {
             std::cerr << unpack_error << std::endl;
 
@@ -1976,6 +2272,23 @@ private:
             ;
         }
         std::cout << std::endl;
+
+        if ( report.conflict_check_skipped != 0 ) {
+            std::cout
+                << "Conflict check skipped for "
+                << report.conflict_check_skipped
+                << " archive(s) missing from the index."
+                << std::endl
+            ;
+        }
+
+        if ( !report.conflicts.empty() ) {
+            std::cout << "File conflicts (use --force to overwrite):" << std::endl;
+
+            for ( const auto &item: report.conflicts ) {
+                std::cout << "  " << item << std::endl;
+            }
+        }
     }
 
     void print_plan_json(const plan_report &report) const

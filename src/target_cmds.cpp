@@ -956,6 +956,7 @@ struct save_ctx {
     const std::unordered_set<std::string> *kept = nullptr;
     const std::filesystem::path *hold = nullptr;
     std::vector<path_snapshot> *saved = nullptr;
+    bool overwrite = false;
 };
 
 int save_existing(
@@ -1471,6 +1472,12 @@ int exec_one(
                 return 0;
             }
 
+            if ( keep == nullptr || !keep->overwrite ) {
+                note_errno(EEXIST, detail);
+
+                return EEXIST;
+            }
+
             int rc = fops::rm(dst, true);
             if ( rc != 0 && rc != ENOENT ) {
                 auto retired = dst;
@@ -1488,7 +1495,7 @@ int exec_one(
         }
 
         const shot snap = take_shot(prefix, cmd.args[1]);
-        const int rc = fops::link(src, dst);
+        const int rc = fops::symlink_or_hardlink(src, dst);
         commit_shot(snap, created);
         note_errno(rc, detail);
 
@@ -1576,6 +1583,28 @@ std::string check_target_command(std::string_view line) {
     return parse_line(line, &steps);
 }
 
+void collect_link_destinations(
+     const std::vector<std::string_view> &lines
+    ,std::vector<std::string> *out)
+{
+    if ( out == nullptr ) {
+        return;
+    }
+
+    for ( const auto line: lines ) {
+        std::vector<step> steps;
+        if ( !parse_line(line, &steps).empty() ) {
+            continue;
+        }
+
+        for ( auto &item: steps ) {
+            if ( item.cmd.kind == command_kind::link && item.cmd.args.size() >= 2 ) {
+                out->push_back(std::move(item.cmd.args[1]));
+            }
+        }
+    }
+}
+
 int run_target_commands(
      const std::filesystem::path &prefix
     ,const std::filesystem::path &installer_dir
@@ -1584,7 +1613,8 @@ int run_target_commands(
     ,std::vector<std::filesystem::path> *created
     ,const std::unordered_set<std::string> *kept_rels
     ,std::vector<path_snapshot> *saved
-    ,const std::filesystem::path *hold_dir)
+    ,const std::filesystem::path *hold_dir
+    ,bool overwrite)
 {
     if ( lines.empty() ) {
         return 0;
@@ -1600,7 +1630,7 @@ int run_target_commands(
     }
 
     restore_cwd guard{installer_dir};
-    save_ctx keep{kept_rels, hold_dir, saved};
+    save_ctx keep{kept_rels, hold_dir, saved, overwrite};
     for ( const auto &line: lines ) {
         const std::string problem = check_target_command(line);
         if ( !problem.empty() ) {

@@ -80,10 +80,12 @@ void print_usage(const char *argv0) {
         << "  --repo=URL        override CDN URL for the selected tree\n"
         << "  --dryrun          plan only, no download or unpack\n"
         << "  --yes / -y        do not prompt\n"
+        << "  --force           re-unpack installed archives; overwrite conflicts\n"
         << "  --export          print installed roots as install arguments\n"
         << "  --versions        append @version to --export lines\n"
         << "  --from=FILE       install the packages in FILE; - reads stdin\n"
         << "  --myself          replace this carbide-pm.exe (implies --static)\n"
+        << "  --version         show version\n"
         << "  --help / -h       show help\n"
         << std::endl
     ;
@@ -110,6 +112,16 @@ int main(int argc, char **argv) {
         std::cerr << error << std::endl;
 
         return EXIT_FAILURE;
+    }
+
+    if ( args.is_set(opts.help) ) {
+        print_usage(argv[0]);
+
+        return EXIT_SUCCESS;
+    }
+
+    if ( cmdargs::is_version_requested(std::cout, argv[0], args) ) {
+        return EXIT_SUCCESS;
     }
 
     const auto cmd = args.get(opts.cmd);

@@ -120,6 +120,8 @@ JSONREFL_METADATA(
     ,description
     ,meta_deps
     ,meta_alldeps
+    ,files
+    ,target_cmds
     ,size
     ,sha256
     ,virustotal

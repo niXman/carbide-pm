@@ -164,9 +164,7 @@ std::expected<void, std::string> ensure_installer_hardlinks(
                 };
             }
 
-            if ( !std::filesystem::is_symlink(link_path, ec)
-                && std::filesystem::equivalent(canonical, link_path, ec) )
-            {
+            if ( std::filesystem::equivalent(canonical, link_path, ec) ) {
                 continue;
             }
 
@@ -193,9 +191,9 @@ std::expected<void, std::string> ensure_installer_hardlinks(
             };
         }
 
-        if ( const int rc = fops::link(canonical, link_path); rc != 0 ) {
+        if ( const int rc = fops::symlink_or_hardlink(canonical, link_path); rc != 0 ) {
             return std::unexpected{
-                "cannot hardlink " + link_path.string() + ": "
+                "cannot link " + link_path.string() + ": "
                     + std::system_category().message(rc)
             };
         }

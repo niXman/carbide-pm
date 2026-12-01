@@ -73,7 +73,7 @@ std::wstring windows_link_target(const std::filesystem::path &target) {
 
 #if !defined(_WIN32) || (defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 17)
 
-int link(const std::filesystem::path &existing, const std::filesystem::path &new_path) {
+int hardlink(const std::filesystem::path &existing, const std::filesystem::path &new_path) {
     std::error_code ec;
 #ifdef _WIN32
     std::filesystem::create_hard_link(windows_link_target(existing), new_path, ec);
@@ -217,7 +217,7 @@ std::filesystem::path reparse_name(
     return std::filesystem::path{std::wstring{chars, count}};
 }
 
-int link(const std::filesystem::path &existing, const std::filesystem::path &new_path) {
+int hardlink(const std::filesystem::path &existing, const std::filesystem::path &new_path) {
     const auto neu = new_path.wstring();
     const auto old = windows_link_target(existing);
     if ( ::CreateHardLinkW(neu.c_str(), old.c_str(), nullptr) ) {
@@ -374,6 +374,20 @@ int rm(const std::filesystem::path &path, bool force) {
 }
 
 #endif
+
+/*************************************************************************************************/
+
+int symlink_or_hardlink(
+     const std::filesystem::path &target
+    ,const std::filesystem::path &link_path)
+{
+    const int rc = symlink(target, link_path);
+    if ( rc == EPERM || rc == EACCES ) {
+        return hardlink(target, link_path);
+    }
+
+    return rc;
+}
 
 /*************************************************************************************************/
 

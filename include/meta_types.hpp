@@ -123,6 +123,8 @@ struct repository_entry {
     jsonrefl::value_t description;
     dep_list meta_deps;
     alldep_list meta_alldeps;
+    std::vector<jsonrefl::value_t> files;
+    std::vector<jsonrefl::value_t> target_cmds;
     jsonrefl::value_t size;
     jsonrefl::value_t sha256;
     vt_report virustotal;

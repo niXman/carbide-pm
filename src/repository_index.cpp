@@ -348,6 +348,11 @@ index_from_signed_bytes(
         return std::unexpected<std::string>{"index.7z does not contain valid index.json"};
     }
 
+    const auto schema = index.schema_version.to_uint64();
+    if ( !schema || *schema != 2 ) {
+        return std::unexpected<std::string>{"unsupported index schema_version (want 2)"};
+    }
+
     const auto base_url = index.base_url.to_string_view();
     if ( !base_url.empty() && base_url.back() != '/' ) {
         return std::unexpected<std::string>{"index base_url must end with /"};

@@ -80,7 +80,7 @@ struct global_options: cmdargs::kwords_group {
     CMDARGS_OPTION(dryrun, bool, "Plan only, no download or unpack", optional);
     CMDARGS_OPTION(json, bool, "JSON output for plan", optional);
     CMDARGS_OPTION(yes, bool, "Do not prompt before install", optional, short_('y'));
-    CMDARGS_OPTION(force, bool, "Re-unpack installed archives", optional);
+    CMDARGS_OPTION(force, bool, "Re-unpack installed archives and overwrite conflicting files", optional);
     CMDARGS_OPTION(verbose, bool, "Verbose output", optional);
     CMDARGS_OPTION(connections, std::size_t, "Max concurrent HTTPS connections", optional, default_(std::size_t{6}));
     CMDARGS_OPTION(installed, bool, "List installed archives in the selected tree", optional ,not_(available, export_list));
@@ -90,6 +90,7 @@ struct global_options: cmdargs::kwords_group {
     CMDARGS_OPTION(from_file, std::string_view, "Install packages from a file; - reads stdin", optional, name_("from"), not_(package));
     CMDARGS_OPTION(myself, bool, "Replace this carbide-pm.exe (implies --static)", optional, not_(package));
     CMDARGS_OPTION_HELP();
+    CMDARGS_OPTION_VERSION(CARBIDEPM_VERSION "-" CARBIDEPM_REVISION);
 };
 
 /*************************************************************************************************/

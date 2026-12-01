@@ -51,6 +51,12 @@ struct target_cmd_failure {
 // empty when the line is a valid command string.
 std::string check_target_command(std::string_view line);
 
+// append relative destinations of every `link` command in lines.
+void collect_link_destinations(
+     const std::vector<std::string_view> &lines
+    ,std::vector<std::string> *out
+);
+
 // a file copied aside before replace or mv.
 struct path_snapshot {
     std::filesystem::path original;
@@ -71,6 +77,7 @@ int run_target_commands(
     ,const std::unordered_set<std::string> *kept_rels = nullptr
     ,std::vector<path_snapshot> *saved = nullptr
     ,const std::filesystem::path *hold_dir = nullptr
+    ,bool overwrite = false
 );
 
 void remove_created_paths(const std::vector<std::filesystem::path> &created);
