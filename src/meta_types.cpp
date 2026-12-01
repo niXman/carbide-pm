@@ -52,6 +52,7 @@ JSONREFL_METADATA(
     ,revision
     ,description
     ,artifact
+    ,artifact_id
     ,rule
     ,dependencies
     ,files

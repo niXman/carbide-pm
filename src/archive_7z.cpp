@@ -331,6 +331,30 @@ bool extract_file_to_buffer(
 
 /*************************************************************************************************/
 
+bool path_stays_in_root(
+     const std::filesystem::path &root
+    ,const std::filesystem::path &path) noexcept
+{
+    if ( path.is_absolute() ) {
+        const auto root_n = root.lexically_normal();
+        const auto path_n = path.lexically_normal();
+        const auto rel = path_n.lexically_relative(root_n);
+
+        return !rel.empty() && *rel.begin() != "..";
+    }
+
+    for ( const auto &part: path ) {
+        if ( part == ".." ) {
+            return false;
+        }
+    }
+
+    const auto dest = (root / path).lexically_normal();
+    const auto rel = dest.lexically_relative(root.lexically_normal());
+
+    return !rel.empty() && *rel.begin() != "..";
+}
+
 bool write_extracted_file(
      const Byte *data
     ,size_t size
@@ -464,11 +488,18 @@ std::expected<void, std::string> archive_extract_all(
             std::vector<UInt16> name(len);
 
             SzArEx_GetFileNameUtf16(&session.db, i, name.data());
-            const auto dir_path = dest_dir / utf16_to_path(name.data());
-            if ( dir_path.empty() && len > 1 ) {
+            const auto rel = utf16_to_path(name.data());
+            if ( rel.empty() && len > 1 ) {
                 return std::unexpected<std::string>{"unsupported non-ascii path in archive"};
             }
 
+            if ( !path_stays_in_root(dest_dir, rel) ) {
+                return std::unexpected<std::string>{
+                    "archive member escapes destination: " + rel.generic_string()
+                };
+            }
+
+            const auto dir_path = (dest_dir / rel).lexically_normal();
             std::error_code ec;
             std::filesystem::create_directories(dir_path, ec);
 
@@ -482,6 +513,12 @@ std::expected<void, std::string> archive_extract_all(
         const auto rel = utf16_to_path(name.data());
         if ( rel.empty() && len > 1 ) {
             return std::unexpected<std::string>{"unsupported non-ascii path in archive"};
+        }
+
+        if ( !path_stays_in_root(dest_dir, rel) ) {
+            return std::unexpected<std::string>{
+                "archive member escapes destination: " + rel.generic_string()
+            };
         }
 
         if ( !rel.has_parent_path() ) {
@@ -515,7 +552,7 @@ std::expected<void, std::string> archive_extract_all(
             return std::unexpected{"SzArEx_Extract failed, code=" + std::to_string(res)};
         }
 
-        const auto dest_path = dest_dir / rel;
+        const auto dest_path = (dest_dir / rel).lexically_normal();
         if ( !write_extracted_file(out_buffer + offset, out_size_processed, dest_path, &error) ) {
             ISzAlloc_Free(&g_alloc, out_buffer);
 

@@ -42,6 +42,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -77,12 +78,9 @@ std::filesystem::path follow_executable_symlink(std::filesystem::path exe) {
     throw std::runtime_error{"detect_root: executable symlink loop"};
 }
 
-} // anon ns
-
-/*************************************************************************************************/
-
-std::filesystem::path executable_path(const char *argv0) {
+std::filesystem::path invoked_executable_path(const char *argv0) {
 #ifdef _WIN32
+    (void)argv0;
     std::wstring buf;
     buf.resize(32768);
     const auto len = ::GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
@@ -91,31 +89,63 @@ std::filesystem::path executable_path(const char *argv0) {
     }
 
     buf.resize(len);
+    auto exe = std::filesystem::path{buf};
+    if ( exe.is_relative() ) {
+        exe = std::filesystem::absolute(exe);
+    }
 
-    return follow_executable_symlink(std::filesystem::path{buf});
+    return exe.lexically_normal();
 #else
     if ( !argv0 || !*argv0 ) {
         throw std::runtime_error{"detect_root: empty argv0"};
     }
 
-    return follow_executable_symlink(std::filesystem::absolute(argv0));
-#endif
-}
-
-/*************************************************************************************************/
-
-namespace {
-
-std::filesystem::path absolute_executable(const char *argv0) {
-    auto exe = executable_path(argv0);
+    auto exe = std::filesystem::absolute(argv0);
     if ( exe.is_relative() ) {
         exe = std::filesystem::absolute(exe);
     }
 
-    return exe;
+    return exe.lexically_normal();
+#endif
+}
+
+std::filesystem::path absolute_executable(const char *argv0) {
+    return follow_executable_symlink(invoked_executable_path(argv0));
+}
+
+std::optional<std::string_view> variant_from_bin_path(const std::filesystem::path &exe) {
+    const auto bin = exe.parent_path();
+    if ( bin.filename() != "bin" ) {
+        return std::nullopt;
+    }
+
+    const auto variant = bin.parent_path().filename();
+    if ( variant == variant_shared() ) {
+        return variant_shared();
+    }
+
+    if ( variant == variant_static() ) {
+        return variant_static();
+    }
+
+    return std::nullopt;
 }
 
 } // anon ns
+
+/*************************************************************************************************/
+
+std::filesystem::path executable_path(const char *argv0) {
+    return absolute_executable(argv0);
+}
+
+std::optional<std::string_view> detect_variant_hint(const char *argv0) {
+    if ( const auto hint = variant_from_bin_path(invoked_executable_path(argv0)) ) {
+        return hint;
+    }
+
+    return variant_from_bin_path(absolute_executable(argv0));
+}
 
 /*************************************************************************************************/
 

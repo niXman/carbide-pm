@@ -52,6 +52,7 @@ struct meta_info {
     jsonrefl::value_t revision;
     jsonrefl::value_t description;
     jsonrefl::value_t artifact;
+    jsonrefl::value_t artifact_id;
     jsonrefl::value_t rule;
     std::vector<jsonrefl::value_t> dependencies;
     std::vector<jsonrefl::value_t> files;

@@ -35,6 +35,7 @@
 
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -45,6 +46,8 @@ namespace carbide::pm {
 std::filesystem::path executable_path(const char *argv0);
 
 std::filesystem::path detect_root(const char *argv0);
+
+std::optional<std::string_view> detect_variant_hint(const char *argv0);
 
 void discard_replaced_executable(const char *argv0);
 

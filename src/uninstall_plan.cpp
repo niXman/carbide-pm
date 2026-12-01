@@ -33,6 +33,8 @@
 
 #include "uninstall_plan.hpp"
 
+#include "string_hash.hpp"
+
 #include <algorithm>
 #include <string_view>
 #include <unordered_set>
@@ -48,10 +50,10 @@ using dep_map = std::unordered_map<std::string_view, dep_paths>;
 
 std::string logical_ref(const installed_archive_deps &info) {
     std::string ref;
-    ref.reserve(info.rule.size() + 1 + info.artifact.size());
+    ref.reserve(info.rule.size() + 1 + info.artifact_id.size());
     ref += info.rule;
     ref += '#';
-    ref += info.artifact;
+    ref += info.artifact_id;
 
     return ref;
 }
@@ -66,7 +68,7 @@ dep_map resolve_installed_deps(
      const std::vector<std::string_view> &installed
     ,const std::unordered_map<std::string_view, installed_archive_deps> &deps_by_path)
 {
-    std::unordered_map<std::string, dep_paths> by_ref;
+    string_umap<dep_paths> by_ref;
 
     for ( const auto path: installed ) {
         const auto it = deps_by_path.find(path);
@@ -75,7 +77,7 @@ dep_map resolve_installed_deps(
         }
 
         const auto &info = it->second;
-        if ( info.rule.empty() || info.artifact.empty() ) {
+        if ( info.rule.empty() || info.artifact_id.empty() ) {
             continue;
         }
 

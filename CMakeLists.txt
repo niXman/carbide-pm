@@ -28,6 +28,7 @@ add_executable(carbide-pm
     src/meta_constants.cpp
     include/root_path.hpp
     src/root_path.cpp
+    include/string_hash.hpp
     include/target_cmds.hpp
     src/target_cmds.cpp
     include/repository_index.hpp

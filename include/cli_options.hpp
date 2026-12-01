@@ -73,9 +73,16 @@ struct global_options: cmdargs::kwords_group {
         ,validator_([](std::string_view str) { return from_string(nullptr, str); })
         ,converter_([](command &dst, std::string_view str) { return from_string(&dst, str); })
     );
-    CMDARGS_OPTION(package, std::vector<std::string_view>, "package name(s) or name@version", optional, positional, not_(from_file, myself));
+    CMDARGS_OPTION(
+         package
+        ,std::vector<std::string_view>
+        ,"package name(s) or name@version"
+        ,optional
+        ,positional
+        ,not_(from_file, myself, installed)
+    );
     CMDARGS_OPTION(repo, std::string_view, "CDN base URL for the selected tree", optional);
-    CMDARGS_OPTION(is_shared, bool, "Use {root}/shared (default)", optional, name_("shared"), not_(is_static));
+    CMDARGS_OPTION(is_shared, bool, "Use {root}/shared", optional, name_("shared"), not_(is_static));
     CMDARGS_OPTION(is_static, bool, "Use {root}/static", optional, name_("static"), not_(is_shared));
     CMDARGS_OPTION(dryrun, bool, "Plan only, no download or unpack", optional);
     CMDARGS_OPTION(json, bool, "JSON output for plan", optional);
@@ -83,12 +90,65 @@ struct global_options: cmdargs::kwords_group {
     CMDARGS_OPTION(force, bool, "Re-unpack installed archives and overwrite conflicting files", optional);
     CMDARGS_OPTION(verbose, bool, "Verbose output", optional);
     CMDARGS_OPTION(connections, std::size_t, "Max concurrent HTTPS connections", optional, default_(std::size_t{6}));
-    CMDARGS_OPTION(installed, bool, "List installed archives in the selected tree", optional ,not_(available, export_list));
-    CMDARGS_OPTION(available, bool, "List packages from the selected tree index", optional ,not_(installed, export_list));
-    CMDARGS_OPTION(export_list, bool, "Print installed roots as install arguments", optional, name_("export"), not_(installed, available));
+    CMDARGS_OPTION(
+         installed
+        ,bool
+        ,"List installed archives; with uninstall: remove every installed archive in the tree"
+        ,optional
+        ,not_(available, export_list, package, from_file)
+        ,validator_([](std::string_view, const std::optional<command> &c)
+             { return c.has_value() && (*c == command::list || *c == command::uninstall); }
+            ,cmd
+        )
+    );
+    CMDARGS_OPTION(
+         available
+        ,bool
+        ,"List packages from the selected tree index"
+        ,optional
+        ,not_(installed, export_list)
+        ,validator_([](std::string_view, const std::optional<command> &c)
+             { return c.has_value() && *c == command::list; }
+            ,cmd
+        )
+    );
+    CMDARGS_OPTION(
+         export_list
+        ,bool
+        ,"Print installed roots as install arguments"
+        ,optional
+        ,name_("export")
+        ,not_(installed, available)
+        ,validator_([](std::string_view, const std::optional<command> &c)
+             { return c.has_value() && *c == command::list; }
+            ,cmd
+        )
+    );
     CMDARGS_OPTION(with_versions, bool, "Append @version to --export lines", optional, name_("versions"), and_(export_list));
-    CMDARGS_OPTION(from_file, std::string_view, "Install packages from a file; - reads stdin", optional, name_("from"), not_(package));
-    CMDARGS_OPTION(myself, bool, "Replace this carbide-pm.exe (implies --static)", optional, not_(package));
+    CMDARGS_OPTION(
+         from_file
+        ,std::string_view
+        ,"Install packages from a file; - reads stdin"
+        ,optional
+        ,name_("from")
+        ,not_(package, installed)
+        ,validator_([](std::string_view path, const std::optional<command> &c) {
+             return !path.empty()
+                 && c.has_value()
+                 && *c == command::install;
+         }, cmd)
+    );
+    CMDARGS_OPTION(
+         myself
+        ,bool
+        ,"Replace this carbide-pm.exe (implies --static)"
+        ,optional
+        ,not_(package, is_shared)
+        ,validator_([](std::string_view, const std::optional<command> &c)
+             { return c.has_value() && *c == command::update; }
+            ,cmd
+        )
+    );
     CMDARGS_OPTION_HELP();
     CMDARGS_OPTION_VERSION(CARBIDEPM_VERSION "-" CARBIDEPM_REVISION);
 };

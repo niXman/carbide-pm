@@ -40,6 +40,7 @@
 #include "root_path.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -525,17 +526,15 @@ std::optional<std::string> probe_remote_index_stamp(
     }
 
     auto remote = trim_ascii_ws(std::move(remote_body));
-    for ( char &ch: remote ) {
-        if ( ch >= 'A' && ch <= 'F' ) {
-            ch = static_cast<char>(ch - 'A' + 'a');
-        }
-    }
+    std::ranges::transform(remote, remote.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
 
     if ( !is_sha256_hex(remote) || remote == *local ) {
         return std::nullopt;
     }
 
-    std::string message{"index on the server is newer; run: carbide-pm update"};
+    std::string message{"index on the server is newer; run 'update'"};
     if ( variant == variant_static() ) {
         message += " --static";
     }
@@ -562,32 +561,63 @@ std::expected<const repository_entry*, std::string> resolve_package(
             artifact = artifact.substr(0, at);
             if ( artifact.empty() || version.empty() ) {
                 return std::unexpected{
-                    query_error("use rule#artifact@version, got '", query, "'")
+                    query_error("use rule#artifact_id@version, got '", query, "'")
                 };
             }
+        }
+
+        std::vector<const repository_entry *> hits;
+        for ( const auto &entry: index.archives ) {
+            if ( entry.rule.to_string_view() != rule
+                || entry.artifact_id.to_string_view() != artifact )
+            {
+                continue;
+            }
+
+            if ( !version.empty() && entry.version.to_string_view() != version ) {
+                continue;
+            }
+
+            hits.push_back(std::addressof(entry));
+        }
+
+        if ( hits.empty() ) {
+            return std::unexpected{query_error("no archive for ", query, {})};
+        }
+
+        std::set<std::string_view> versions;
+        std::ranges::transform(
+             hits
+            ,std::inserter(versions, versions.end())
+            ,[](const repository_entry *entry) { return entry->version.to_string_view(); }
+        );
+        if ( version.empty() && versions.size() > 1 ) {
+            std::ostringstream listed;
+            auto first = true;
+            for ( const auto &ver: versions ) {
+                if ( !first ) {
+                    listed << ", ";
+                }
+
+                first = false;
+                listed << rule << '#' << artifact << '@' << ver;
+            }
+
+            std::string message = query_error(
+                 "multiple versions of '", query, "'; specify one of: "
+            );
+            message += listed.str();
+
+            return std::unexpected{std::move(message)};
         }
 
         const repository_entry *best = nullptr;
         std::uint64_t best_rev = 0;
         std::size_t same_rev = 0;
-        for ( const auto &entry: index.archives ) {
-            if ( entry.rule.to_string_view() != rule
-                || entry.artifact.to_string_view() != artifact )
-            {
-                continue;
-            }
-
-            if ( version.empty() ) {
-                return std::addressof(entry);
-            }
-
-            if ( entry.version.to_string_view() != version ) {
-                continue;
-            }
-
-            const auto rev = entry.revision.to_uint64().value_or(0);
+        for ( const auto *entry: hits ) {
+            const auto rev = entry->revision.to_uint64().value_or(0);
             if ( best == nullptr || rev > best_rev ) {
-                best = std::addressof(entry);
+                best = entry;
                 best_rev = rev;
                 same_rev = 1;
             } else if ( rev == best_rev ) {

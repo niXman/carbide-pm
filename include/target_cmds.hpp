@@ -32,10 +32,11 @@
 // DEALINGS IN THE SOFTWARE.
 /*************************************************************************************************/
 
+#include "string_hash.hpp"
+
 #include <filesystem>
 #include <string>
 #include <string_view>
-#include <unordered_set>
 #include <vector>
 
 namespace carbide::pm {
@@ -74,7 +75,7 @@ int run_target_commands(
     ,const std::vector<std::string> &lines
     ,target_cmd_failure *failure
     ,std::vector<std::filesystem::path> *created
-    ,const std::unordered_set<std::string> *kept_rels = nullptr
+    ,const string_uset *kept_rels = nullptr
     ,std::vector<path_snapshot> *saved = nullptr
     ,const std::filesystem::path *hold_dir = nullptr
     ,bool overwrite = false

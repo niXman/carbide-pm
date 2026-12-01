@@ -46,6 +46,7 @@
 #include "progress_bar.hpp"
 #include "repository_index.hpp"
 #include "root_path.hpp"
+#include "string_hash.hpp"
 #include "target_cmds.hpp"
 #include "uninstall_plan.hpp"
 #include "unpacker.hpp"
@@ -422,28 +423,14 @@ std::vector<std::string_view> wrap_field(std::string_view text, std::size_t widt
 
 /*************************************************************************************************/
 
-char ascii_lower(unsigned char ch) noexcept {
-    if ( ch >= 'A' && ch <= 'Z' ) {
-        return static_cast<char>(ch - 'A' + 'a');
-    }
-
-    return static_cast<char>(ch);
-}
-
 bool ascii_iequal(std::string_view left, std::string_view right) noexcept {
-    if ( left.size() != right.size() ) {
-        return false;
-    }
-
-    for ( std::size_t i = 0; i < left.size(); ++i ) {
-        if ( ascii_lower(static_cast<unsigned char>(left[i]))
-            != ascii_lower(static_cast<unsigned char>(right[i])) )
-        {
-            return false;
-        }
-    }
-
-    return true;
+    return std::ranges::equal(
+         left
+        ,right
+        ,{}
+        ,[](unsigned char c) { return std::tolower(c); }
+        ,[](unsigned char c) { return std::tolower(c); }
+    );
 }
 
 std::vector<console_span> search_hits(std::string_view text, std::string_view query) {
@@ -551,33 +538,58 @@ struct install_engine::impl {
     }
 
     bool run_uninstall(const std::vector<std::string_view> &package_names) {
-        if ( package_names.empty() ) {
-            std::cerr << "uninstall: no packages" << std::endl;
-
-            return false;
-        }
-
         auto installed = read_installed();
         std::vector<std::string_view> roots;
-        roots.reserve(package_names.size());
 
-        for ( const auto package_name: package_names ) {
-            const auto resolved = resolve_package(m_index, package_name);
-            if ( !resolved ) {
-                std::cerr << "uninstall: " << package_name << ": "
-                    << resolved.error() << std::endl;
-
-                return false;
-            }
-
-            const auto *installed_root = find_installed_for_entry(installed, *(*resolved));
-            if ( !installed_root ) {
-                std::cerr << "not installed: " << package_name << std::endl;
+        if ( flag(m_opts.installed) ) {
+            if ( !package_names.empty() ) {
+                std::cerr
+                    << "uninstall: --installed cannot be combined with package names"
+                    << std::endl
+                ;
 
                 return false;
             }
 
-            roots.push_back(installed_root->path);
+            roots.reserve(installed.size());
+            for ( const auto &rec: installed ) {
+                roots.emplace_back(rec.path);
+            }
+
+            if ( roots.empty() ) {
+                std::cout << "nothing to uninstall\n";
+
+                return true;
+            }
+        } else {
+            if ( package_names.empty() ) {
+                std::cerr << "uninstall: no packages" << std::endl;
+
+                return false;
+            }
+
+            roots.reserve(package_names.size());
+            for ( const auto package_name: package_names ) {
+                const auto resolved = resolve_package(m_index, package_name);
+                if ( !resolved ) {
+                    std::cerr << "uninstall: " << package_name << ": "
+                        << resolved.error() << std::endl;
+
+                    return false;
+                }
+
+                const auto *installed_root = find_installed_for_entry(
+                     installed
+                    ,*(*resolved)
+                );
+                if ( !installed_root ) {
+                    std::cerr << "not installed: " << package_name << std::endl;
+
+                    return false;
+                }
+
+                roots.push_back(installed_root->path);
+            }
         }
 
         meta_reader reader{packages_dir(m_tree)};
@@ -593,7 +605,7 @@ struct install_engine::impl {
             try {
                 const auto meta = reader.read_info(rec.path);
                 info.rule = std::string{meta.rule.to_string_view()};
-                info.artifact = std::string{meta.artifact.to_string_view()};
+                info.artifact_id = std::string{meta.artifact_id.to_string_view()};
                 info.logical_deps.reserve(meta.dependencies.size());
 
                 for ( const auto &dep: meta.dependencies ) {
@@ -698,8 +710,9 @@ struct install_engine::impl {
             }
 
             if ( const auto *entry = find_entry(m_index, rec.path) ) {
-                if ( entry->name.to_string_view() == new_entry->name.to_string_view()
-                    && entry->artifact.to_string_view() == new_entry->artifact.to_string_view() )
+                if ( entry->rule.to_string_view() == new_entry->rule.to_string_view()
+                    && entry->artifact_id.to_string_view()
+                        == new_entry->artifact_id.to_string_view() )
                 {
                     old_roots.push_back(rec.path);
                 }
@@ -710,8 +723,9 @@ struct install_engine::impl {
             try {
                 const auto info = reader.read_info(rec.path);
 
-                if ( info.name.to_string_view() == new_entry->name.to_string_view()
-                    && info.artifact.to_string_view() == new_entry->artifact.to_string_view() )
+                if ( info.rule.to_string_view() == new_entry->rule.to_string_view()
+                    && info.artifact_id.to_string_view()
+                        == new_entry->artifact_id.to_string_view() )
                 {
                     old_roots.push_back(rec.path);
                 }
@@ -1094,7 +1108,7 @@ struct install_engine::impl {
             }
         }
 
-        std::unordered_set<std::string> kept;
+        string_uset kept;
         for ( const auto &item: gone ) {
             for ( const auto &file: item.files ) {
                 if ( !file.empty() ) {
@@ -1151,14 +1165,15 @@ struct install_engine::impl {
             );
         }
 
-        std::filesystem::remove_all(previous_hold, hold_ec);
-
         std::string write_error;
         if ( !write_installed(installed, &write_error) ) {
             std::cerr << write_error << std::endl;
+            restore_upgrade();
 
             return upgrade_one_status::failed;
         }
+
+        std::filesystem::remove_all(previous_hold, hold_ec);
 
         return upgrade_one_status::done;
     }
@@ -1609,10 +1624,7 @@ private:
         return canonical_rel(rel);
     }
 
-    void remember_files(
-         std::string_view rel
-        ,std::unordered_set<std::string> *kept) const
-    {
+    void remember_files(std::string_view rel, string_uset *kept) const {
         meta_reader reader{packages_dir(m_tree)};
         try {
             for ( const auto &file: reader.read_files_list(rel) ) {
@@ -1687,21 +1699,18 @@ private:
     }
 
     // canon path -> installed archive rel that owns it.
-    std::unordered_map<std::string, std::string>
+    string_umap<std::string>
     build_ownership_map(const std::vector<installed_record> &installed) const {
-        std::unordered_map<std::string, std::string> owned;
+        string_umap<std::string> owned;
         owned.reserve(installed.size() * 8);
 
         for ( const auto &rec: installed ) {
             std::vector<std::string> paths;
-            bool got = false;
-
-            if ( const auto *entry = find_entry(m_index, rec.path) ) {
-                got = claimed_paths_from_entry(*entry, &paths);
-            }
-
+            bool got = try_claimed_paths(rec.path, &paths);
             if ( !got ) {
-                got = try_claimed_paths(rec.path, &paths);
+                if ( const auto *entry = find_entry(m_index, rec.path) ) {
+                    got = claimed_paths_from_entry(*entry, &paths);
+                }
             }
 
             if ( !got ) {
@@ -1729,7 +1738,7 @@ private:
     static std::string conflict_line(
          std::string_view package
         ,std::string_view path
-        ,const std::unordered_map<std::string, std::string> &owned
+        ,const string_umap<std::string> &owned
         ,std::string_view also_claimed_by = {})
     {
         std::string line;
@@ -1746,7 +1755,7 @@ private:
             return line;
         }
 
-        const auto it = owned.find(std::string{path});
+        const auto it = owned.find(path);
         if ( it != owned.end() && it->second != package ) {
             line.append(" (owned by ");
             line.append(it->second);
@@ -1765,7 +1774,7 @@ private:
         report->conflict_check_skipped = 0;
 
         const auto owned = build_ownership_map(read_installed());
-        std::unordered_map<std::string, std::string_view> claimed;
+        string_umap<std::string_view> claimed;
         claimed.reserve(report->install_order.size() * 8);
 
         for ( const auto &rel: report->install_order ) {
@@ -1810,7 +1819,7 @@ private:
 
     bool check_unpack_conflicts(
          std::span<const std::string_view> rels
-        ,const std::unordered_set<std::string> *kept
+        ,const string_uset *kept
         ,std::string *error) const
     {
         if ( flag(m_opts.force) ) {
@@ -1819,7 +1828,7 @@ private:
 
         const auto owned = build_ownership_map(read_installed());
         std::vector<std::string> conflicts;
-        std::unordered_map<std::string, std::string_view> claimed;
+        string_umap<std::string_view> claimed;
         claimed.reserve(rels.size() * 8);
 
         for ( const auto rel: rels ) {
@@ -1966,7 +1975,7 @@ private:
 
     bool unpack_run_commands(
          std::span<const std::string_view> rels
-        ,const std::unordered_set<std::string> *kept
+        ,const string_uset *kept
         ,std::vector<installed_record> *made
         ,std::string *error)
     {
@@ -2177,12 +2186,9 @@ private:
             return false;
         }
 
-        if ( !fetch_archives(m_index, rels) ) {
-            return false;
-        }
-
         auto installed = read_installed();
         std::vector<std::string_view> pending_unpack;
+        std::vector<retired_archive> retiring;
 
         for ( const auto &rel: report->install_order ) {
             const bool already = find_installed(installed, rel) != nullptr;
@@ -2191,10 +2197,43 @@ private:
                 continue;
             }
 
+            if ( already ) {
+                retired_archive item;
+                item.rel = std::string{rel};
+                try {
+                    meta_reader reader{packages_dir(m_tree)};
+                    item.files = reader.read_files_list(rel);
+                } catch ( const std::exception & ) {
+                }
+
+                if ( const auto *rec = find_installed(installed, rel) ) {
+                    item.created = rec->created;
+                }
+
+                retiring.push_back(std::move(item));
+            }
+
             pending_unpack.emplace_back(rel);
         }
 
-        std::unordered_set<std::string> kept;
+        if ( !fetch_archives(m_index, pending_unpack) ) {
+            return false;
+        }
+
+        for ( const auto &item: retiring ) {
+            remove_listed_files(item.files);
+            remove_recorded_paths(item.created);
+        }
+
+        string_uset kept;
+        for ( const auto &item: retiring ) {
+            for ( const auto &file: item.files ) {
+                if ( !file.empty() ) {
+                    kept.insert(canonical_rel(file));
+                }
+            }
+        }
+
         for ( const auto &rel: pending_unpack ) {
             remember_files(rel, &kept);
         }
@@ -2220,6 +2259,10 @@ private:
         std::string write_error;
         if ( !write_installed(installed, &write_error) ) {
             std::cerr << write_error << std::endl;
+            for ( const auto &rec: made ) {
+                uninstall_archive(rec.path, &unpack_error, {}, &installed, nullptr);
+                remove_recorded_paths(rec.created);
+            }
 
             return false;
         }
@@ -2373,15 +2416,10 @@ private:
             return false;
         }
 
-        std::string folded;
-        folded.reserve(line.size());
-        for ( unsigned char ch: line ) {
-            if ( ch >= 'A' && ch <= 'Z' ) {
-                ch = static_cast<unsigned char>(ch - 'A' + 'a');
-            }
-
-            folded.push_back(static_cast<char>(ch));
-        }
+        std::string folded = line;
+        std::ranges::transform(folded, folded.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
 
         return folded == "y" || folded == "yes";
     }
@@ -2511,7 +2549,7 @@ private:
                 }
 
                 info.rule = std::string{meta.rule.to_string_view()};
-                info.artifact = std::string{meta.artifact.to_string_view()};
+                info.artifact = std::string{meta.artifact_id.to_string_view()};
                 info.version = std::string{meta.version.to_string_view()};
                 info.logical_deps.reserve(meta.dependencies.size());
 
@@ -2657,34 +2695,86 @@ private:
         std::error_code ec;
         std::filesystem::create_directories(m_tree, ec);
         const auto list_path = installed_list_path(m_tree);
-        std::ofstream out{list_path, std::ios::trunc};
-        if ( !out ) {
-            *error = "cannot write " + list_path.string();
+        const auto tmp_path = std::filesystem::path{list_path.string() + ".tmp"};
+        {
+            std::ofstream out{tmp_path, std::ios::trunc};
+            if ( !out ) {
+                *error = "cannot write " + tmp_path.string();
 
-            return false;
+                return false;
+            }
+
+            for ( const auto &rec: archives ) {
+                out << rec.path;
+
+                if ( !rec.sha256.empty() || !rec.created.empty() ) {
+                    out << ' ' << rec.sha256;
+                }
+
+                for ( const auto &made: rec.created ) {
+                    out << ' ' << made;
+                }
+
+                out << std::endl;
+            }
+
+            out.close();
+            if ( !out ) {
+                std::filesystem::remove(tmp_path, ec);
+                *error = "cannot write " + tmp_path.string();
+
+                return false;
+            }
         }
 
-        for ( const auto &rec: archives ) {
-            out << rec.path;
+        std::filesystem::rename(tmp_path, list_path, ec);
+        if ( ec ) {
+            std::filesystem::remove(tmp_path, ec);
+            *error = "cannot replace " + list_path.string();
 
-            if ( !rec.sha256.empty() || !rec.created.empty() ) {
-                out << ' ' << rec.sha256;
-            }
-
-            for ( const auto &made: rec.created ) {
-                out << ' ' << made;
-            }
-
-            out << std::endl;
+            return false;
         }
 
         return true;
     }
 
+    bool path_claimed_by_other(
+         std::string_view rel
+        ,std::string_view self_archive
+        ,const std::vector<installed_record> &installed
+        ,const std::unordered_set<std::string_view> *removing) const
+    {
+        const auto canon = canonical_rel(rel);
+        for ( const auto &rec: installed ) {
+            if ( rec.path == self_archive ) {
+                continue;
+            }
+
+            if ( removing != nullptr && removing->contains(rec.path) ) {
+                continue;
+            }
+
+            std::vector<std::string> paths;
+            if ( !try_claimed_paths(rec.path, &paths) ) {
+                continue;
+            }
+
+            for ( const auto &path: paths ) {
+                if ( canonical_rel(path) == canon ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     bool uninstall_archive(
          std::string_view archive_rel
         ,std::string *error
-        ,const std::function<void(std::uint64_t)> &on_removed = {}) const
+        ,const std::function<void(std::uint64_t)> &on_removed = {}
+        ,const std::vector<installed_record> *installed = nullptr
+        ,const std::unordered_set<std::string_view> *removing = nullptr) const
     {
         meta_reader reader{packages_dir(m_tree)};
         std::vector<std::string> files;
@@ -2701,6 +2791,12 @@ private:
         const auto packages_n = packages_dir(m_tree).lexically_normal();
         for ( const auto &rel: files ) {
             if ( rel.empty() ) {
+                continue;
+            }
+
+            if ( installed != nullptr
+                && path_claimed_by_other(rel, archive_rel, *installed, removing) )
+            {
                 continue;
             }
 
@@ -2802,6 +2898,12 @@ private:
             aggregate_total += total;
         }
 
+        std::unordered_set<std::string_view> removing;
+        removing.reserve(rels.size());
+        for ( const auto &rel: rels ) {
+            removing.insert(rel);
+        }
+
         progress_bar bar;
         bar.begin(rels.size(), aggregate_total, "Uninstall");
         std::uint64_t aggregate_done = 0;
@@ -2809,11 +2911,17 @@ private:
             const auto &rel = rels[i];
             const auto archive_total = totals[i];
             std::uint64_t archive_done = 0;
-            if ( !uninstall_archive(rel, error, [&](std::uint64_t bytes) {
-                archive_done += bytes;
-                aggregate_done += bytes;
-                bar.on_bytes(rel, archive_done, archive_total, aggregate_done);
-            }) ) {
+            if ( !uninstall_archive(
+                 rel
+                ,error
+                ,[&](std::uint64_t bytes) {
+                    archive_done += bytes;
+                    aggregate_done += bytes;
+                    bar.on_bytes(rel, archive_done, archive_total, aggregate_done);
+                }
+                ,installed
+                ,&removing
+            ) ) {
                 bar.finish();
 
                 return false;

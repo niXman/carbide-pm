@@ -45,6 +45,7 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <ranges>
 #include <regex>
 #include <string>
 #include <string_view>
@@ -393,19 +394,13 @@ int symlink_or_hardlink(
 
 bool extension_equal(std::string_view got, std::string_view wanted) {
 #ifdef _WIN32
-    if ( got.size() != wanted.size() ) {
-        return false;
-    }
-
-    for ( std::size_t i = 0; i < got.size(); ++i ) {
-        const auto left = std::tolower(static_cast<unsigned char>(got[i]));
-        const auto right = std::tolower(static_cast<unsigned char>(wanted[i]));
-        if ( left != right ) {
-            return false;
-        }
-    }
-
-    return true;
+    return std::ranges::equal(
+         got
+        ,wanted
+        ,{}
+        ,[](unsigned char c) { return std::tolower(c); }
+        ,[](unsigned char c) { return std::tolower(c); }
+    );
 #else
     return got == wanted;
 #endif

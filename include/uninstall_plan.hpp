@@ -44,7 +44,7 @@ namespace carbide::pm {
 
 struct installed_archive_deps {
     std::string rule;
-    std::string artifact;
+    std::string artifact_id;
     std::vector<std::string> logical_deps;
 };
 

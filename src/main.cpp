@@ -67,20 +67,23 @@ void print_usage(const char *argv0) {
         << "  " << argv0 << " install <package>... [options]\n"
         << "  " << argv0 << " install --from=<file> [options]\n"
         << "  " << argv0 << " uninstall <package>... [options]\n"
+        << "  " << argv0 << " uninstall --installed [options]\n"
         << "  " << argv0 << " upgrade [package]... [options]\n"
         << "  " << argv0 << " plan <package>... [options]\n"
         << "  " << argv0 << " search <text> [options]\n"
         << "  " << argv0 << " update [--myself] [options]\n"
         << "  " << argv0
         << " list [--installed | --available | --export [--versions]] [options]\n\n"
-        << "Root is dirname(exe).\n"
-        << "Prefix is {root}/shared or {root}/static.\n"
-        << "  --shared          use {root}/shared (default)\n"
+        << "Root is dirname(exe) or parent of {shared|static}/bin for cpm.exe.\n"
+        << "Tree: cpm.exe under shared/bin or static/bin selects that tree;\n"
+        << "carbide-pm.exe in the root defaults to shared. Flags override.\n"
+        << "  --shared          use {root}/shared\n"
         << "  --static          use {root}/static\n"
         << "  --repo=URL        override CDN URL for the selected tree\n"
         << "  --dryrun          plan only, no download or unpack\n"
         << "  --yes / -y        do not prompt\n"
         << "  --force           re-unpack installed archives; overwrite conflicts\n"
+        << "  --installed       list installed; uninstall --installed removes all in the tree\n"
         << "  --export          print installed roots as install arguments\n"
         << "  --versions        append @version to --export lines\n"
         << "  --from=FILE       install the packages in FILE; - reads stdin\n"
@@ -127,33 +130,10 @@ int main(int argc, char **argv) {
     const auto cmd = args.get(opts.cmd);
     const bool has_package = args.is_set(opts.package);
     const bool has_from = args.is_set(opts.from_file);
-    if ( has_from && cmd != carbide::pm::command::install ) {
-        std::cerr << "--from is an install option" << std::endl;
-
-        return EXIT_FAILURE;
-    }
-
-    const bool myself = args.is_set(opts.myself) && args.get(opts.myself);
-    if ( myself && cmd != carbide::pm::command::update ) {
-        std::cerr << "--myself is an update option" << std::endl;
-
-        return EXIT_FAILURE;
-    }
-
-    if ( myself && args.is_set(opts.is_shared) && args.get(opts.is_shared) ) {
-        std::cerr << "--myself uses the static tree" << std::endl;
-
-        return EXIT_FAILURE;
-    }
-
-    if ( has_from && args.get(opts.from_file).empty() ) {
-        std::cerr << "--from needs a file path" << std::endl;
-
-        return EXIT_FAILURE;
-    }
-
+    const bool has_installed = args.is_set(opts.installed) && args.get(opts.installed);
     if ( command_needs_package(cmd) && !has_package
-        && !(cmd == carbide::pm::command::install && has_from) )
+        && !(cmd == carbide::pm::command::install && has_from)
+        && !(cmd == carbide::pm::command::uninstall && has_installed) )
     {
         print_usage(argv[0]);
 
@@ -167,7 +147,16 @@ int main(int argc, char **argv) {
 
     try {
         const auto view = cmdargs::make_view(args, opts);
-        const bool is_static = myself || view.is_static.value_or(false);
+        const bool myself = view.myself.value_or(false);
+        const bool explicit_shared = args.is_set(opts.is_shared) && args.get(opts.is_shared);
+        const bool explicit_static = args.is_set(opts.is_static) && args.get(opts.is_static);
+        const auto path_hint = carbide::pm::detect_variant_hint(argv[0]);
+        const bool is_static = myself
+            || explicit_static
+            || (!explicit_shared
+                && path_hint
+                && *path_hint == carbide::pm::variant_static())
+        ;
         const auto variant = is_static
             ? carbide::pm::variant_static()
             : carbide::pm::variant_shared()

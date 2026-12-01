@@ -41,10 +41,10 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -953,7 +953,7 @@ void note_errno(int rc, std::string *detail) {
 }
 
 struct save_ctx {
-    const std::unordered_set<std::string> *kept = nullptr;
+    const string_uset *kept = nullptr;
     const std::filesystem::path *hold = nullptr;
     std::vector<path_snapshot> *saved = nullptr;
     bool overwrite = false;
@@ -969,7 +969,7 @@ int save_existing(
         return 0;
     }
 
-    if ( keep->kept != nullptr && keep->kept->contains(std::string{rel}) ) {
+    if ( keep->kept != nullptr && keep->kept->contains(rel) ) {
         return 0;
     }
 
@@ -1027,19 +1027,13 @@ int guard_path(
 
 bool extension_equal(std::string_view got, std::string_view wanted) noexcept {
 #ifdef _WIN32
-    if ( got.size() != wanted.size() ) {
-        return false;
-    }
-
-    for ( std::size_t i = 0; i < got.size(); ++i ) {
-        const auto left = std::tolower(static_cast<unsigned char>(got[i]));
-        const auto right = std::tolower(static_cast<unsigned char>(wanted[i]));
-        if ( left != right ) {
-            return false;
-        }
-    }
-
-    return true;
+    return std::ranges::equal(
+         got
+        ,wanted
+        ,{}
+        ,[](unsigned char c) { return std::tolower(c); }
+        ,[](unsigned char c) { return std::tolower(c); }
+    );
 #else
     return got == wanted;
 #endif
@@ -1611,7 +1605,7 @@ int run_target_commands(
     ,const std::vector<std::string> &lines
     ,target_cmd_failure *failure
     ,std::vector<std::filesystem::path> *created
-    ,const std::unordered_set<std::string> *kept_rels
+    ,const string_uset *kept_rels
     ,std::vector<path_snapshot> *saved
     ,const std::filesystem::path *hold_dir
     ,bool overwrite)
