@@ -1411,9 +1411,9 @@ struct install_engine::impl {
             }
 
             any = true;
-            write_search_field("path", path, path_hits);
             write_search_field("name", name, name_hits);
             write_search_field("description", description, description_hits);
+            write_search_field("path", path, path_hits);
         }
 
         if ( !any ) {
