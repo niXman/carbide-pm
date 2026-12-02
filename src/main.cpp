@@ -34,6 +34,7 @@
 #include "cli_options.hpp"
 #include "install_engine.hpp"
 #include "meta_types.hpp"
+#include "os.hpp"
 #include "package_fetcher.hpp"
 #include "repository_index.hpp"
 #include "root_path.hpp"
@@ -211,7 +212,8 @@ int main(int argc, char **argv) {
                 }
 
                 if ( !notice.empty() ) {
-                    std::cerr << notice << std::endl;
+                    carbide::pm::console_write_red(std::cerr, notice);
+                    std::cerr << std::endl;
                 }
             }
         } join_stamp{stamp_thread, stamp_notice};
