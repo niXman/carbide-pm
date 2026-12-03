@@ -2159,6 +2159,16 @@ private:
             return plan_failure(context, report.error());
         }
 
+        if ( report->install_order.empty() ) {
+            if ( flag(m_opts.json) ) {
+                print_plan_json(*report);
+            } else {
+                std::cout << "already installed" << std::endl;
+            }
+
+            return true;
+        }
+
         if ( flag(m_opts.json) ) {
             print_plan_json(*report);
         } else {
