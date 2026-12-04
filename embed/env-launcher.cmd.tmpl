@@ -1,0 +1,13 @@
+rem carbide-env-template: @TEMPLATE_ID@
+@echo off
+set "CARBIDE_ROOT=%~dp0"
+if "%CARBIDE_ROOT:~-1%"=="\" set "CARBIDE_ROOT=%CARBIDE_ROOT:~0,-1%"
+set "HOME=%CARBIDE_ROOT%\home\%USERNAME%"
+set "XDG_CONFIG_HOME=%HOME%\.config"
+set "XDG_DATA_HOME=%HOME%\.local\share"
+set "XDG_DATA_DIRS=%CARBIDE_ROOT%\@VARIANT@\share"
+set "PATH=%CARBIDE_ROOT%\@VARIANT@\bin;%PATH%"
+set "MANPATH=%CARBIDE_ROOT%\@VARIANT@\share\man;%MANPATH%"
+cd /d "%CARBIDE_ROOT%\@VARIANT%\bin"
+title Carbide @VARIANT@
+cmd /k

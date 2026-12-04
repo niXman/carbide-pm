@@ -37,6 +37,7 @@
 #include "os.hpp"
 #include "package_fetcher.hpp"
 #include "repository_index.hpp"
+#include "env_launchers.hpp"
 #include "root_path.hpp"
 #include "tree_lock.hpp"
 #include "user_home.hpp"
@@ -175,6 +176,12 @@ int main(int argc, char **argv) {
 
         if ( const auto home = carbide::pm::ensure_user_home(root); !home ) {
             std::cerr << home.error() << std::endl;
+
+            return EXIT_FAILURE;
+        }
+
+        if ( const auto env = carbide::pm::ensure_env_launchers(root); !env ) {
+            std::cerr << env.error() << std::endl;
 
             return EXIT_FAILURE;
         }

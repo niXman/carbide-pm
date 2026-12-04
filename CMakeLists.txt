@@ -30,6 +30,8 @@ add_executable(carbide-pm
     src/root_path.cpp
     include/user_home.hpp
     src/user_home.cpp
+    include/env_launchers.hpp
+    src/env_launchers.cpp
     include/string_hash.hpp
     include/target_cmds.hpp
     src/target_cmds.cpp
@@ -66,6 +68,12 @@ add_executable(carbide-pm
 target_include_directories(carbide-pm
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+
+set_source_files_properties(
+    src/env_launchers.cpp
+    PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/embed/env-launcher.cmd.tmpl"
 )
 
 target_compile_definitions(carbide-pm
