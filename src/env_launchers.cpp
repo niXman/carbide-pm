@@ -112,18 +112,19 @@ static bool file_has_template_id(const std::filesystem::path &path, std::string_
         return false;
     }
 
-    std::string line;
-    if ( !std::getline(in, line) ) {
-        return false;
-    }
-
-    if ( !line.empty() && line.back() == '\r' ) {
-        line.pop_back();
-    }
-
     const std::string want = std::string{k_marker_prefix} + std::string{id};
+    std::string line;
+    for ( int n = 0; n < 8 && std::getline(in, line); ++n ) {
+        if ( !line.empty() && line.back() == '\r' ) {
+            line.pop_back();
+        }
 
-    return line == want;
+        if ( line == want ) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 static void to_crlf(std::string *text) {
