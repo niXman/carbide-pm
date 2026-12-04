@@ -287,7 +287,7 @@ int main(int argc, char **argv) {
                 case carbide::pm::command::uninstall: return engine.run_uninstall(package_names);
                 case carbide::pm::command::upgrade:   return engine.run_upgrade(package_names);
                 case carbide::pm::command::plan:      return engine.run_plan(package_names);
-                case carbide::pm::command::update:    return engine.run_update();
+                case carbide::pm::command::update:    return engine.run_update(package_names);
                 case carbide::pm::command::list:      return engine.run_list();
                 case carbide::pm::command::search: {
                     const auto query = package_names.empty()

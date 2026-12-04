@@ -1095,8 +1095,30 @@ struct install_engine::impl {
             return upgrade_one_status::failed;
         }
 
+        std::vector<std::string_view> uninstall_rels;
+        uninstall_rels.reserve(gone.size());
         for ( const auto &item: gone ) {
-            remove_listed_files(item.files);
+            uninstall_rels.emplace_back(item.rel);
+        }
+
+        std::string uninstall_error;
+        if ( !uninstall_with_progress(uninstall_rels, &installed, false, &uninstall_error) ) {
+            std::string restore_error;
+            if ( !put_back_copies(gone, &restore_error) ) {
+                if ( !uninstall_error.empty() ) {
+                    uninstall_error += '\n';
+                }
+
+                uninstall_error += restore_error;
+            }
+
+            std::filesystem::remove_all(previous_hold, hold_ec);
+            std::cerr << uninstall_error << std::endl;
+
+            return upgrade_one_status::failed;
+        }
+
+        for ( const auto &item: gone ) {
             remove_recorded_paths(item.created);
         }
 
@@ -1216,9 +1238,22 @@ struct install_engine::impl {
         return true;
     }
 
-    bool run_update() {
+    bool run_update(const std::vector<std::string_view> &package_names) {
         if ( flag(m_opts.myself) ) {
             return run_update_myself();
+        }
+
+        std::cout
+            << "updated " << m_variant << " index ("
+            << m_index.archives.size() << " archives)"
+            << std::endl
+        ;
+
+        if ( !package_names.empty() ) {
+            std::cout
+                << "note: package names are ignored by update; use upgrade"
+                << std::endl
+            ;
         }
 
         return true;
@@ -3146,7 +3181,8 @@ bool install_engine::run_uninstall(const std::vector<std::string_view> &package_
 bool install_engine::run_upgrade(const std::vector<std::string_view> &package_names)
 { return m_impl->run_upgrade(package_names); }
 
-bool install_engine::run_update() { return m_impl->run_update(); }
+bool install_engine::run_update(const std::vector<std::string_view> &package_names)
+{ return m_impl->run_update(package_names); }
 
 bool install_engine::run_update_myself() { return m_impl->run_update_myself(); }
 
