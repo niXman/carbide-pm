@@ -39,6 +39,7 @@
 #include "repository_index.hpp"
 #include "root_path.hpp"
 #include "tree_lock.hpp"
+#include "user_home.hpp"
 
 #include <cmdargs/cmdargs.hpp>
 
@@ -168,6 +169,12 @@ int main(int argc, char **argv) {
         const auto root = carbide::pm::detect_root(argv[0]);
         if ( const auto links = carbide::pm::ensure_installer_hardlinks(root); !links ) {
             std::cerr << links.error() << std::endl;
+
+            return EXIT_FAILURE;
+        }
+
+        if ( const auto home = carbide::pm::ensure_user_home(root); !home ) {
+            std::cerr << home.error() << std::endl;
 
             return EXIT_FAILURE;
         }
