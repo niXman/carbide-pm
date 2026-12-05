@@ -2304,8 +2304,15 @@ private:
         std::string write_error;
         if ( !write_installed(installed, &write_error) ) {
             std::cerr << write_error << std::endl;
+            std::unordered_set<std::string_view> made_paths;
+            made_paths.reserve(made.size());
             for ( const auto &rec: made ) {
-                uninstall_archive(rec.path, &unpack_error, {}, &installed, nullptr);
+                made_paths.insert(rec.path);
+            }
+
+            const auto retained = build_retained_file_claims(installed, &made_paths);
+            for ( const auto &rec: made ) {
+                uninstall_archive(rec.path, &unpack_error, {}, &retained);
                 remove_recorded_paths(rec.created);
             }
 
@@ -2783,43 +2790,44 @@ private:
         return true;
     }
 
-    bool path_claimed_by_other(
-         std::string_view rel
-        ,std::string_view self_archive
-        ,const std::vector<installed_record> &installed
+    string_uset build_retained_file_claims(
+         const std::vector<installed_record> &installed
         ,const std::unordered_set<std::string_view> *removing) const
     {
-        const auto canon = canonical_rel(rel);
-        for ( const auto &rec: installed ) {
-            if ( rec.path == self_archive ) {
-                continue;
-            }
+        string_uset out;
+        out.reserve(installed.size() * 8);
 
-            if ( removing != nullptr && removing->contains(rec.path) ) {
+        for ( const auto &rec: installed ) {
+            if ( removing && removing->contains(rec.path) ) {
                 continue;
             }
 
             std::vector<std::string> paths;
             if ( !try_claimed_paths(rec.path, &paths) ) {
-                continue;
+                paths.clear();
+            }
+
+            for ( const auto &made: rec.created ) {
+                if ( !made.empty() ) {
+                    paths.push_back(made);
+                }
             }
 
             for ( const auto &path: paths ) {
-                if ( canonical_rel(path) == canon ) {
-                    return true;
+                if ( !path.empty() ) {
+                    out.insert(canonical_rel(path));
                 }
             }
         }
 
-        return false;
+        return out;
     }
 
     bool uninstall_archive(
          std::string_view archive_rel
         ,std::string *error
         ,const std::function<void(std::uint64_t)> &on_removed = {}
-        ,const std::vector<installed_record> *installed = nullptr
-        ,const std::unordered_set<std::string_view> *removing = nullptr) const
+        ,const string_uset *retained_claims = nullptr) const
     {
         meta_reader reader{packages_dir(m_tree)};
         std::vector<std::string> files;
@@ -2839,9 +2847,7 @@ private:
                 continue;
             }
 
-            if ( installed != nullptr
-                && path_claimed_by_other(rel, archive_rel, *installed, removing) )
-            {
+            if ( retained_claims && retained_claims->contains(canonical_rel(rel)) ) {
                 continue;
             }
 
@@ -2949,6 +2955,12 @@ private:
             removing.insert(rel);
         }
 
+        const auto retained = installed
+            ? build_retained_file_claims(*installed, &removing)
+            : string_uset{}
+        ;
+        const string_uset *retained_ptr = installed ? &retained : nullptr;
+
         progress_bar bar;
         bar.begin(rels.size(), aggregate_total, "Uninstall");
         std::uint64_t aggregate_done = 0;
@@ -2964,8 +2976,7 @@ private:
                     aggregate_done += bytes;
                     bar.on_bytes(rel, archive_done, archive_total, aggregate_done);
                 }
-                ,installed
-                ,&removing
+                ,retained_ptr
             ) ) {
                 bar.finish();
 
