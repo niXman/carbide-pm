@@ -40,6 +40,7 @@
 #include <cstddef>
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -89,7 +90,8 @@ std::expected<repository_index, std::string> load_tree_index(
      const std::filesystem::path &tree
     ,std::string_view variant
     ,std::string_view repo_url
-    ,bool force_refresh = false);
+    ,bool force_refresh = false
+    ,std::optional<repository_index> *previous_out = nullptr);
 
 /*************************************************************************************************/
 

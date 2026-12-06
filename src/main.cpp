@@ -47,6 +47,7 @@
 #include <cstdlib>
 #include <exception>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -240,22 +241,25 @@ int main(int argc, char **argv) {
             return EXIT_FAILURE;
         }
 
+        std::optional<carbide::pm::repository_index> previous_index;
         const auto index = [&]() -> std::optional<carbide::pm::repository_index> {
             const bool needs_index = cmd != carbide::pm::command::list || list_available;
             if ( !needs_index ) {
                 return carbide::pm::repository_index{};
             }
 
+            const bool is_update = cmd == carbide::pm::command::update;
             auto loaded = carbide::pm::load_tree_index(
                  tree
                 ,variant
                 ,repo
-                ,cmd == carbide::pm::command::update
+                ,is_update
+                ,is_update ? std::addressof(previous_index) : nullptr
             );
             if ( !loaded ) {
                 std::cerr
                     << ( loaded.error().empty()
-                        ? ( cmd == carbide::pm::command::update ? "fetch index failed" : "index not available" )
+                        ? ( is_update ? "fetch index failed" : "index not available" )
                         : loaded.error() )
                     << std::endl
                 ;
@@ -287,7 +291,11 @@ int main(int argc, char **argv) {
                 case carbide::pm::command::uninstall: return engine.run_uninstall(package_names);
                 case carbide::pm::command::upgrade:   return engine.run_upgrade(package_names);
                 case carbide::pm::command::plan:      return engine.run_plan(package_names);
-                case carbide::pm::command::update:    return engine.run_update(package_names);
+                case carbide::pm::command::update:
+                    return engine.run_update(
+                         package_names
+                        ,previous_index ? std::addressof(*previous_index) : nullptr
+                    );
                 case carbide::pm::command::list:      return engine.run_list();
                 case carbide::pm::command::search: {
                     const auto query = package_names.empty()

@@ -287,6 +287,78 @@ bool is_installer_package(const repository_entry &entry) noexcept {
     return installable && !*installable;
 }
 
+struct lineage_ref {
+    std::string_view rule;
+    std::string_view artifact_id;
+
+    friend bool operator==(const lineage_ref &a, const lineage_ref &b) noexcept {
+        return a.rule == b.rule && a.artifact_id == b.artifact_id;
+    }
+};
+
+struct lineage_ref_hash {
+    std::size_t operator()(const lineage_ref &key) const noexcept {
+        const auto h1 = string_hash{}(key.rule);
+        const auto h2 = string_hash{}(key.artifact_id);
+
+        return h1 ^ (h2 + 0x9e3779b9u + (h1 << 6) + (h1 >> 2));
+    }
+};
+
+using lineage_entry_map = std::unordered_map<
+     lineage_ref
+    ,const repository_entry *
+    ,lineage_ref_hash
+>;
+
+lineage_ref entry_lineage(const repository_entry &entry) noexcept {
+    return lineage_ref{
+         entry.rule.to_string_view()
+        ,entry.artifact_id.to_string_view()
+    };
+}
+
+void index_newest_by_lineage(const repository_index &index, lineage_entry_map *out) {
+    out->reserve(index.archives.size());
+    for ( const auto &entry: index.archives ) {
+        const auto key = entry_lineage(entry);
+        const auto [it, inserted] = out->emplace(key, std::addressof(entry));
+        if ( inserted ) {
+            continue;
+        }
+
+        const auto *cur = it->second;
+        if ( stamp_is_newer(
+                 cur->version.to_string_view()
+                ,cur->revision.to_uint64().value_or(0)
+                ,entry.version.to_string_view()
+                ,entry.revision.to_uint64().value_or(0)
+            ) )
+        {
+            it->second = std::addressof(entry);
+        }
+    }
+}
+
+bool entry_name_less(const repository_entry *a, const repository_entry *b) noexcept {
+    const auto an = a->name.to_string_view();
+    const auto bn = b->name.to_string_view();
+    if ( an != bn ) {
+        return an < bn;
+    }
+
+    return a->artifact.to_string_view() < b->artifact.to_string_view();
+}
+
+void print_entry_stamp(std::ostream &out, const repository_entry &entry) {
+    out
+        << entry.name.to_string_view() << ' '
+        << entry.version.to_string_view() << '-'
+        << entry.revision.to_string_view()
+        << " (" << entry.artifact.to_string_view() << ')'
+    ;
+}
+
 std::string installer_package_message(const repository_entry &entry) {
     std::string message;
     message += entry.path.to_string_view();
@@ -1238,16 +1310,19 @@ struct install_engine::impl {
         return true;
     }
 
-    bool run_update(const std::vector<std::string_view> &package_names) {
-        if ( flag(m_opts.myself) ) {
-            return run_update_myself();
-        }
-
+    bool run_update(
+         const std::vector<std::string_view> &package_names
+        ,const repository_index *previous_index)
+    {
         std::cout
             << "updated " << m_variant << " index ("
             << m_index.archives.size() << " archives)"
             << std::endl
         ;
+
+        if ( previous_index ) {
+            print_index_diff(*previous_index, m_index);
+        }
 
         if ( !package_names.empty() ) {
             std::cout
@@ -1256,7 +1331,93 @@ struct install_engine::impl {
             ;
         }
 
+        if ( flag(m_opts.myself) ) {
+            return run_update_myself();
+        }
+
         return true;
+    }
+
+    void print_index_diff(
+         const repository_index &previous
+        ,const repository_index &current) const
+    {
+        lineage_entry_map old_by;
+        lineage_entry_map new_by;
+        index_newest_by_lineage(previous, &old_by);
+        index_newest_by_lineage(current, &new_by);
+
+        std::vector<const repository_entry *> added;
+        std::vector<const repository_entry *> removed;
+        std::vector<std::pair<const repository_entry *, const repository_entry *>> updated;
+        added.reserve(new_by.size());
+        removed.reserve(old_by.size());
+        updated.reserve((std::min)(old_by.size(), new_by.size()));
+
+        for ( const auto &[key, entry]: new_by ) {
+            const auto it = old_by.find(key);
+            if ( it == old_by.end() ) {
+                added.push_back(entry);
+
+                continue;
+            }
+
+            const auto *old_entry = it->second;
+            if ( old_entry->version.to_string_view() != entry->version.to_string_view()
+                || old_entry->revision.to_string_view() != entry->revision.to_string_view() )
+            {
+                updated.emplace_back(old_entry, entry);
+            }
+        }
+
+        for ( const auto &[key, entry]: old_by ) {
+            if ( !new_by.contains(key) ) {
+                removed.push_back(entry);
+            }
+        }
+
+        std::ranges::sort(added, entry_name_less);
+        std::ranges::sort(removed, entry_name_less);
+        std::ranges::sort(
+             updated
+            ,[](const auto &a, const auto &b) noexcept {
+                return entry_name_less(a.second, b.second);
+            }
+        );
+
+        if ( !added.empty() ) {
+            std::cout << "  added (" << added.size() << "):" << std::endl;
+            for ( const auto *entry: added ) {
+                std::cout << "    ";
+                print_entry_stamp(std::cout, *entry);
+                std::cout << std::endl;
+            }
+        }
+
+        if ( !removed.empty() ) {
+            std::cout << "  removed (" << removed.size() << "):" << std::endl;
+            for ( const auto *entry: removed ) {
+                std::cout << "    ";
+                print_entry_stamp(std::cout, *entry);
+                std::cout << std::endl;
+            }
+        }
+
+        if ( !updated.empty() ) {
+            std::cout << "  updated (" << updated.size() << "):" << std::endl;
+            for ( const auto &[old_entry, entry]: updated ) {
+                std::cout
+                    << "    " << entry->name.to_string_view() << ' '
+                    << old_entry->version.to_string_view() << '-'
+                    << old_entry->revision.to_string_view()
+                    << " -> "
+                    << entry->version.to_string_view() << '-'
+                    << entry->revision.to_string_view()
+                    << " (" << entry->artifact.to_string_view() << ')'
+                    << std::endl
+                ;
+            }
+        }
     }
 
     bool run_update_myself() {
@@ -3192,8 +3353,10 @@ bool install_engine::run_uninstall(const std::vector<std::string_view> &package_
 bool install_engine::run_upgrade(const std::vector<std::string_view> &package_names)
 { return m_impl->run_upgrade(package_names); }
 
-bool install_engine::run_update(const std::vector<std::string_view> &package_names)
-{ return m_impl->run_update(package_names); }
+bool install_engine::run_update(
+     const std::vector<std::string_view> &package_names
+    ,const repository_index *previous_index)
+{ return m_impl->run_update(package_names, previous_index); }
 
 bool install_engine::run_update_myself() { return m_impl->run_update_myself(); }
 

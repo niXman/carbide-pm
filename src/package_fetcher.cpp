@@ -173,7 +173,8 @@ std::expected<repository_index, std::string> load_tree_index(
      const std::filesystem::path &tree
     ,std::string_view variant
     ,std::string_view repo_url
-    ,bool force_refresh)
+    ,bool force_refresh
+    ,std::optional<repository_index> *previous_out)
 {
     if ( !force_refresh ) {
         std::string load_error;
@@ -194,6 +195,12 @@ std::expected<repository_index, std::string> load_tree_index(
 
         if ( !load_error.empty() ) {
             return std::unexpected{std::move(load_error)};
+        }
+    } else if ( previous_out ) {
+        std::string load_error;
+        auto existing = load_signed_index(tree, &load_error);
+        if ( existing && index_variant_matches(*existing, variant) ) {
+            *previous_out = std::move(*existing);
         }
     }
 
