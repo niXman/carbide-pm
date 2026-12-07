@@ -143,9 +143,9 @@ struct global_options: cmdargs::kwords_group {
         ,bool
         ,"Replace this carbide-pm.exe (implies --static)"
         ,optional
-        ,not_(package, is_shared)
+        ,not_(package, is_shared, dryrun, json, force, verbose, connections)
         ,validator_([](std::string_view, const std::optional<command> &c)
-             { return c.has_value() && *c == command::update; }
+             { return c.has_value() && *c == command::upgrade; }
             ,cmd
         )
     );

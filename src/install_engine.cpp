@@ -1379,10 +1379,6 @@ struct install_engine::impl {
             ;
         }
 
-        if ( flag(m_opts.myself) ) {
-            return run_update_myself();
-        }
-
         return true;
     }
 
@@ -1468,7 +1464,7 @@ struct install_engine::impl {
         }
     }
 
-    bool run_update_myself() {
+    bool run_upgrade_myself() {
         const repository_entry *best = nullptr;
         std::size_t ties = 0;
 
@@ -1579,7 +1575,7 @@ struct install_engine::impl {
         try {
             lines = read_command_lines(rel);
         } catch ( const std::exception &ex ) {
-            std::cerr << "update: " << rel << ": " << ex.what() << std::endl;
+            std::cerr << "upgrade: " << rel << ": " << ex.what() << std::endl;
 
             return false;
         }
@@ -1599,7 +1595,7 @@ struct install_engine::impl {
         );
         if ( commands != 0 ) {
             std::cerr
-                << "update: " << rel << ": command failed: " << failure.command
+                << "upgrade: " << rel << ": command failed: " << failure.command
                 << " (code " << failure.code << ")"
             ;
             if ( !failure.detail.empty() ) {
@@ -3406,7 +3402,7 @@ bool install_engine::run_update(
     ,const repository_index *previous_index)
 { return m_impl->run_update(package_names, previous_index); }
 
-bool install_engine::run_update_myself() { return m_impl->run_update_myself(); }
+bool install_engine::run_upgrade_myself() { return m_impl->run_upgrade_myself(); }
 
 bool install_engine::run_list() const { return m_impl->run_list(); }
 

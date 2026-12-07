@@ -73,7 +73,7 @@ struct install_engine {
     bool run_update(
          const std::vector<std::string_view> &package_names = {}
         ,const repository_index *previous_index = nullptr);
-    bool run_update_myself();
+    bool run_upgrade_myself();
     bool run_list() const;
     bool run_search(std::string_view query);
 

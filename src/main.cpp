@@ -73,9 +73,10 @@ void print_usage(const char *argv0) {
         << "  " << argv0 << " uninstall <package>... [options]\n"
         << "  " << argv0 << " uninstall --installed [options]\n"
         << "  " << argv0 << " upgrade [package]... [options]\n"
+        << "  " << argv0 << " upgrade --myself\n"
         << "  " << argv0 << " plan <package>... [options]\n"
         << "  " << argv0 << " search <text> [options]\n"
-        << "  " << argv0 << " update [--myself] [options]\n"
+        << "  " << argv0 << " update [options]\n"
         << "  " << argv0
         << " list [--installed | --available | --export [--versions]] [options]\n\n"
         << "Root is dirname(exe) or parent of {shared|static}/bin for cpm.exe.\n"
@@ -91,7 +92,7 @@ void print_usage(const char *argv0) {
         << "  --export          print installed roots as install arguments\n"
         << "  --versions        append @version to --export lines\n"
         << "  --from=FILE       install the packages in FILE; - reads stdin\n"
-        << "  --myself          replace this carbide-pm.exe (implies --static)\n"
+        << "  --myself          upgrade only: self-upgrade for carbide-pm.exe\n"
         << "  --version         show version\n"
         << "  --help / -h       show help\n"
         << std::endl
@@ -289,7 +290,10 @@ int main(int argc, char **argv) {
                     ;
 
                 case carbide::pm::command::uninstall: return engine.run_uninstall(package_names);
-                case carbide::pm::command::upgrade:   return engine.run_upgrade(package_names);
+                case carbide::pm::command::upgrade:   return myself
+                    ? engine.run_upgrade_myself()
+                    : engine.run_upgrade(package_names)
+                ;
                 case carbide::pm::command::plan:      return engine.run_plan(package_names);
                 case carbide::pm::command::update:
                     return engine.run_update(
