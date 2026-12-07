@@ -44,6 +44,7 @@
 
 #include <cmdargs/cmdargs.hpp>
 
+#include <atomic>
 #include <cstdlib>
 #include <exception>
 #include <iostream>
@@ -63,6 +64,11 @@ bool command_needs_package(carbide::pm::command cmd) noexcept {
         || cmd == carbide::pm::command::search
     ;
 }
+
+struct stamp_probe {
+    std::atomic<bool> done{false};
+    std::string notice;
+};
 
 void print_usage(const char *argv0) {
     std::cerr
@@ -196,12 +202,13 @@ int main(int argc, char **argv) {
             ,view.repo.value_or(std::string_view{})
         );
 
-        std::string stamp_notice;
+        auto stamp = std::make_shared<stamp_probe>();
         std::thread stamp_thread;
+        bool command_ok = false;
         if ( cmd != carbide::pm::command::update ) {
             stamp_thread = std::thread{
                 [
-                     &stamp_notice
+                     stamp
                     ,archive = carbide::pm::index_archive_path(tree)
                     ,repo = std::string{repo}
                     ,variant = std::string{variant}
@@ -212,27 +219,38 @@ int main(int argc, char **argv) {
                         ,variant
                     ) )
                     {
-                        stamp_notice = std::move(*notice);
+                        stamp->notice = std::move(*notice);
                     }
+
+                    stamp->done.store(true, std::memory_order_release);
                 }
             };
         }
 
         struct stamp_join {
             std::thread &thread;
-            std::string &notice;
+            std::shared_ptr<stamp_probe> stamp;
+            const bool &command_ok;
 
             ~stamp_join() {
-                if ( thread.joinable() ) {
-                    thread.join();
+                if ( !thread.joinable() ) {
+                    return;
                 }
 
-                if ( !notice.empty() ) {
-                    carbide::pm::console_write_red(std::cerr, notice);
+                if ( !command_ok && !stamp->done.load(std::memory_order_acquire) ) {
+                    thread.detach();
+
+                    return;
+                }
+
+                thread.join();
+
+                if ( !stamp->notice.empty() ) {
+                    carbide::pm::console_write_red(std::cerr, stamp->notice);
                     std::cerr << std::endl;
                 }
             }
-        } join_stamp{stamp_thread, stamp_notice};
+        } join_stamp{stamp_thread, stamp, command_ok};
 
         carbide::pm::tree_lock lock;
         const auto locked = lock.try_acquire(tree);
@@ -315,6 +333,8 @@ int main(int argc, char **argv) {
 
             return false;
         }();
+
+        command_ok = ok;
 
         return ok ? EXIT_SUCCESS : EXIT_FAILURE;
     } catch ( const std::exception &ex ) {

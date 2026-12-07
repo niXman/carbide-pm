@@ -143,7 +143,8 @@ std::string_view archive_base_url(
 
 constexpr int k_max_attempts = 3;
 constexpr int k_max_redirects = 5;
-constexpr auto k_op_timeout = std::chrono::seconds{30};
+constexpr auto k_connect_timeout = std::chrono::seconds{5};
+constexpr auto k_op_timeout = std::chrono::seconds{10};
 
 void ensure_openssl() {
     ::OPENSSL_init_ssl(0, nullptr);
@@ -244,6 +245,8 @@ struct get_session: public std::enable_shared_from_this<get_session> {
         ,m_ssl{ioc, tls}
     {}
 
+    void disable_retries() noexcept { m_max_attempts = 1; }
+
     void start() {
         begin_attempt();
     }
@@ -261,7 +264,7 @@ private:
             std::filesystem::remove(tmp_path_for(m_dest), ec);
         }
 
-        if ( retry && retryable_status(status) && m_attempt + 1 < k_max_attempts ) {
+        if ( retry && retryable_status(status) && m_attempt + 1 < m_max_attempts ) {
             ++m_attempt;
             const auto delay = std::chrono::seconds{1 << (m_attempt - 1)};
             m_timer.expires_after(delay);
@@ -330,7 +333,7 @@ private:
         }
 
         auto &tcp = m_ssl.next_layer();
-        tcp.expires_after(k_op_timeout);
+        tcp.expires_after(k_connect_timeout);
         tcp.async_connect(
              results
             ,[self = shared_from_this()](
@@ -356,7 +359,7 @@ private:
         }
 
         m_ssl.set_verify_callback(boost::asio::ssl::host_name_verification{m_parsed.host});
-        m_ssl.next_layer().expires_after(k_op_timeout);
+        m_ssl.next_layer().expires_after(k_connect_timeout);
         m_ssl.async_handshake(
              boost::asio::ssl::stream_base::client
             ,[self = shared_from_this()](const boost::beast::error_code &hec) {
@@ -592,6 +595,7 @@ private:
     parsed_url m_parsed;
     char m_chunk[1 << 16]{};
     int m_attempt{0};
+    int m_max_attempts{k_max_attempts};
     int m_redirects{0};
     std::uint64_t m_got{0};
     std::uint64_t m_total{0};
@@ -639,7 +643,7 @@ file_sha256_hex(const std::filesystem::path &path) {
     return hex_lower(digest, digest_len);
 }
 
-http_get_result http_get_to_string(std::string url, std::string *body) {
+http_get_result http_get_to_string(std::string url, std::string *body, bool retry) {
     ensure_openssl();
     boost::asio::io_context ioc;
     boost::asio::ssl::context tls{boost::asio::ssl::context::tls_client};
@@ -657,6 +661,9 @@ http_get_result http_get_to_string(std::string url, std::string *body) {
         ,progress_fn{}
         ,[ &result ](http_get_result r) { result = std::move(r); }
     );
+    if ( !retry ) {
+        session->disable_retries();
+    }
     session->start();
     ioc.run();
 

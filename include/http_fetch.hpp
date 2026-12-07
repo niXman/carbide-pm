@@ -81,7 +81,7 @@ std::string_view archive_base_url(
 std::expected<std::string, std::string>
 file_sha256_hex(const std::filesystem::path &path);
 
-http_get_result http_get_to_string(std::string url, std::string *body);
+http_get_result http_get_to_string(std::string url, std::string *body, bool retry = true);
 
 http_get_result http_get_many(
      const std::vector<fetch_item> &items

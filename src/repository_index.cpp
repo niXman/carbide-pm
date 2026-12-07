@@ -520,7 +520,11 @@ std::optional<std::string> probe_remote_index_stamp(
     }
 
     std::string remote_body;
-    const auto got = http_get_to_string(repository_index_stamp_url(repo_url), &remote_body);
+    const auto got = http_get_to_string(
+         repository_index_stamp_url(repo_url)
+        ,&remote_body
+        ,false
+    );
     if ( !got.ok ) {
         return std::nullopt;
     }
