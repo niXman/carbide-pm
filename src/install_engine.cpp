@@ -826,6 +826,43 @@ struct install_engine::impl {
             alldeps_by.emplace(path, &arch.meta_alldeps);
         }
 
+        std::unordered_map<std::string, std::vector<std::string_view>> installed_by_ref;
+        const auto add_installed_ref = [&](
+             std::string_view rule
+            ,std::string_view artifact
+            ,std::string_view path)
+        {
+            if ( rule.empty() || artifact.empty() ) {
+                return;
+            }
+
+            std::string ref{rule};
+            ref += '#';
+            ref += artifact;
+            installed_by_ref[std::move(ref)].emplace_back(path);
+        };
+        for ( const auto &rec: installed ) {
+            if ( const auto *entry = find_entry(m_index, rec.path) ) {
+                add_installed_ref(
+                     entry->rule.to_string_view()
+                    ,entry->artifact_id.to_string_view()
+                    ,rec.path
+                );
+
+                continue;
+            }
+
+            try {
+                const auto info = reader.read_info(rec.path);
+                add_installed_ref(
+                     info.rule.to_string_view()
+                    ,info.artifact_id.to_string_view()
+                    ,rec.path
+                );
+            } catch ( const std::exception & ) {
+            }
+        }
+
         auto ensure_deps = [&](std::string_view arch) {
             if ( deps_by.contains(arch) || extra_deps.contains(arch) ) {
                 return;
@@ -887,7 +924,18 @@ struct install_engine::impl {
                 return;
             }
 
-            out->insert(extra->second->begin(), extra->second->end());
+            for ( const auto &dep: *extra->second ) {
+                if ( dep.find('#') == std::string::npos ) {
+                    out->insert(dep);
+
+                    continue;
+                }
+
+                const auto found = installed_by_ref.find(dep);
+                if ( found != installed_by_ref.end() ) {
+                    out->insert(found->second.begin(), found->second.end());
+                }
+            }
         };
         auto add_self_closure = [&](std::string_view arch, path_set *out) {
             out->insert(arch);
