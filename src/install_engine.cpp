@@ -35,6 +35,7 @@
 
 #include "archive_7z.hpp"
 #include "archive_identity.hpp"
+#include "build_info.hpp"
 #include "cli_options.hpp"
 #include "dep_resolver.hpp"
 #include "file_ops.hpp"
@@ -81,10 +82,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-
-#ifndef CARBIDEPM_REVISION
-#define CARBIDEPM_REVISION "0"
-#endif
 
 namespace carbide::pm {
 
@@ -368,7 +365,7 @@ std::string installer_package_message(const repository_entry &entry) {
 }
 
 std::uint64_t baked_revision() noexcept {
-    const std::string_view text{CARBIDEPM_REVISION};
+    const auto text = build_revision();
     std::uint64_t rev = 0;
     const auto *end = text.data() + text.size();
     const auto parsed = std::from_chars(text.data(), end, rev);

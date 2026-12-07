@@ -37,10 +37,13 @@
 #define CMDARGS_MAX_OPTIONS_SIZE 24
 #endif
 
+#include "build_info.hpp"
+
 #include <cmdargs/cmdargs.hpp>
 
 #include <cstddef>
 #include <ostream>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -150,7 +153,7 @@ struct global_options: cmdargs::kwords_group {
         )
     );
     CMDARGS_OPTION_HELP();
-    CMDARGS_OPTION_VERSION(CARBIDEPM_VERSION "-" CARBIDEPM_REVISION);
+    CMDARGS_OPTION_VERSION(std::string{CARBIDEPM_VERSION "-"}.append(build_revision()));
 };
 
 /*************************************************************************************************/

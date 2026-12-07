@@ -16,8 +16,16 @@ include(CarbidepmOptions)
 set(CARBIDE_REPO_URL_SHARED "https://carbide-x64.org/shared/" CACHE STRING "Default shared CDN URL baked into carbide-pm")
 set(CARBIDE_REPO_URL_STATIC "https://carbide-x64.org/static/" CACHE STRING "Default static CDN URL baked into carbide-pm")
 
+configure_file(
+    src/build_info.cpp.in
+    "${CMAKE_CURRENT_BINARY_DIR}/build_info.cpp"
+    @ONLY
+)
+
 add_executable(carbide-pm
     src/main.cpp
+    include/build_info.hpp
+    "${CMAKE_CURRENT_BINARY_DIR}/build_info.cpp"
     include/cli_options.hpp
     include/meta_types.hpp
     src/meta_types.cpp
@@ -79,7 +87,6 @@ set_source_files_properties(
 target_compile_definitions(carbide-pm
     PRIVATE
         CARBIDEPM_VERSION="${PROJECT_VERSION}"
-        CARBIDEPM_REVISION="${CARBIDEPM_REVISION}"
         "CARBIDE_REPO_URL_SHARED_DEFAULT=\"${CARBIDE_REPO_URL_SHARED}\""
         "CARBIDE_REPO_URL_STATIC_DEFAULT=\"${CARBIDE_REPO_URL_STATIC}\""
 )
