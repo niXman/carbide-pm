@@ -538,10 +538,12 @@ std::optional<std::string> probe_remote_index_stamp(
         return std::nullopt;
     }
 
-    std::string message{"index on the server is newer; run 'update'"};
+    std::string message{"index on the server is newer; run 'update"};
     if ( variant == variant_static() ) {
         message += " --static";
     }
+
+    message += '\'';
 
     return message;
 }

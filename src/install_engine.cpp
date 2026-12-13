@@ -279,9 +279,21 @@ std::uint64_t uninstall_payload_bytes(
 bool flag(const std::optional<bool> &v) noexcept
 { return v.value_or(false); }
 
-bool is_installer_package(const repository_entry &entry) noexcept {
+bool is_non_installable_package(const repository_entry &entry) noexcept {
     const auto installable = entry.installable.to_bool();
+
     return installable && !*installable;
+}
+
+bool is_self_update_package(const repository_entry &entry) noexcept {
+    if ( !is_non_installable_package(entry) ) {
+        return false;
+    }
+
+    const auto name = entry.name.to_string_view();
+    const auto rule = entry.rule.to_string_view();
+
+    return name == "carbide-pm" || rule == "tools/carbide-pm.pack";
 }
 
 struct lineage_ref {
@@ -356,10 +368,14 @@ void print_entry_stamp(std::ostream &out, const repository_entry &entry) {
     ;
 }
 
-std::string installer_package_message(const repository_entry &entry) {
+std::string non_installable_package_message(const repository_entry &entry) {
     std::string message;
     message += entry.path.to_string_view();
-    message += " is the installer and lives in the tree root";
+    if ( is_self_update_package(entry) ) {
+        message += " is the installer and lives in the tree root";
+    } else {
+        message += " is not installable";
+    }
 
     return message;
 }
@@ -761,8 +777,8 @@ struct install_engine::impl {
         }
 
         const auto *new_entry = *resolved;
-        if ( is_installer_package(*new_entry) ) {
-            std::cerr << installer_package_message(*new_entry) << std::endl;
+        if ( is_non_installable_package(*new_entry) ) {
+            std::cerr << non_installable_package_message(*new_entry) << std::endl;
 
             return upgrade_one_status::failed;
         }
@@ -1032,8 +1048,8 @@ struct install_engine::impl {
 
         for ( const auto rel: new_set ) {
             const auto *entry = find_entry(m_index, rel);
-            if ( entry && is_installer_package(*entry) ) {
-                std::cerr << installer_package_message(*entry) << std::endl;
+            if ( entry && is_non_installable_package(*entry) ) {
+                std::cerr << non_installable_package_message(*entry) << std::endl;
 
                 return upgrade_one_status::failed;
             }
@@ -1552,7 +1568,7 @@ struct install_engine::impl {
         std::size_t ties = 0;
 
         for ( const auto &entry: m_index.archives ) {
-            if ( !is_installer_package(entry) ) {
+            if ( !is_self_update_package(entry) ) {
                 continue;
             }
 
@@ -1808,8 +1824,8 @@ private:
             }
 
             const auto *entry = *found;
-            if ( is_installer_package(*entry) ) {
-                return std::unexpected{installer_package_message(*entry)};
+            if ( is_non_installable_package(*entry) ) {
+                return std::unexpected{non_installable_package_message(*entry)};
             }
 
             const auto path = entry->path.to_string_view();
@@ -1837,8 +1853,8 @@ private:
                 }
 
                 const auto *dep_entry = find_entry(m_index, dep_path);
-                if ( dep_entry && is_installer_package(*dep_entry) ) {
-                    return std::unexpected{installer_package_message(*dep_entry)};
+                if ( dep_entry && is_non_installable_package(*dep_entry) ) {
+                    return std::unexpected{non_installable_package_message(*dep_entry)};
                 }
 
                 const auto dep_size = dep_entry
@@ -2785,7 +2801,7 @@ private:
         std::size_t type_width = k_type.size();
 
         for ( const auto &entry: m_index.archives ) {
-            if ( is_installer_package(entry) ) {
+            if ( is_non_installable_package(entry) ) {
                 continue;
             }
 
@@ -2845,7 +2861,7 @@ private:
         print_row(k_name, k_version, k_revision, k_type, k_description);
 
         for ( const auto &entry: m_index.archives ) {
-            if ( is_installer_package(entry) ) {
+            if ( is_non_installable_package(entry) ) {
                 continue;
             }
 
