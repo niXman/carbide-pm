@@ -939,9 +939,92 @@ struct install_engine::impl {
             add_dep_closure(arch, out);
         };
 
+        auto make_pack_ref = [](std::string_view rule, std::string_view artifact) {
+            std::string ref;
+            ref.reserve(rule.size() + 1 + artifact.size());
+            ref += rule;
+            ref += '#';
+            ref += artifact;
+
+            return ref;
+        };
+        auto add_installed_closure = [&](std::string_view arch, path_set *out) {
+            std::deque<std::string_view> queue;
+            path_set seen;
+
+            auto enqueue = [&](std::string_view path) {
+                if ( !seen.insert(path).second ) {
+                    return;
+                }
+
+                out->insert(path);
+                queue.push_back(path);
+            };
+
+            enqueue(arch);
+
+            while ( !queue.empty() ) {
+                const auto cur = queue.front();
+                queue.pop_front();
+
+                std::vector<std::string> refs;
+                try {
+                    refs = reader.read_deps(cur);
+                } catch ( const std::exception & ) {
+                    const auto *entry = find_entry(m_index, cur);
+                    if ( entry ) {
+                        refs.reserve(entry->meta_deps.archives.size());
+                        for ( const auto &dep: entry->meta_deps.archives ) {
+                            const auto dep_path = dep.to_string_view();
+                            if ( const auto *dep_entry = find_entry(m_index, dep_path) ) {
+                                refs.push_back(make_pack_ref(
+                                     dep_entry->rule.to_string_view()
+                                    ,dep_entry->artifact_id.to_string_view()
+                                ));
+                            } else if ( dep_path.find('#') != std::string_view::npos ) {
+                                refs.emplace_back(dep_path);
+                            }
+                        }
+                    }
+                }
+
+                for ( const auto &dep: refs ) {
+                    if ( dep.find('#') != std::string::npos ) {
+                        const auto found = installed_by_ref.find(dep);
+                        if ( found != installed_by_ref.end() ) {
+                            for ( const auto path: found->second ) {
+                                enqueue(path);
+                            }
+                        }
+
+                        continue;
+                    }
+
+                    if ( const auto *dep_entry = find_entry(m_index, dep) ) {
+                        const auto ref = make_pack_ref(
+                             dep_entry->rule.to_string_view()
+                            ,dep_entry->artifact_id.to_string_view()
+                        );
+                        const auto found = installed_by_ref.find(ref);
+                        if ( found != installed_by_ref.end() ) {
+                            for ( const auto path: found->second ) {
+                                enqueue(path);
+                            }
+                        }
+
+                        continue;
+                    }
+
+                    if ( const auto *rec = find_installed(installed, dep) ) {
+                        enqueue(rec->path);
+                    }
+                }
+            }
+        };
+
         path_set old_set;
-        std::ranges::for_each(old_roots, [&old_set, &add_self_closure](const std::string &root) {
-            add_self_closure(root, &old_set);
+        std::ranges::for_each(old_roots, [&old_set, &add_installed_closure](const std::string &root) {
+            add_installed_closure(root, &old_set);
         });
 
         path_set new_set;
@@ -980,7 +1063,10 @@ struct install_engine::impl {
             );
 
             std::ranges::for_each(keep, [&](const std::string_view arch) {
-                add_dep_closure(arch, &needed_by_keep);
+                path_set one;
+                add_installed_closure(arch, &one);
+                one.erase(arch);
+                needed_by_keep.insert(one.begin(), one.end());
             });
 
             std::ranges::copy_if(
