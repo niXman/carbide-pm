@@ -550,15 +550,6 @@ void write_search_field(
 
 /*************************************************************************************************/
 
-enum class upgrade_one_status {
-     failed
-    ,noop
-    ,done
-    ,cancelled
-};
-
-/*************************************************************************************************/
-
 struct install_engine::impl {
 
     impl(
@@ -768,61 +759,99 @@ struct install_engine::impl {
         return true;
     }
 
-    upgrade_one_status run_upgrade_one(std::string_view package_name) {
-        const auto resolved = resolve_package(m_index, package_name);
-        if ( !resolved ) {
-            std::cerr << "upgrade: " << package_name << ": " << resolved.error() << std::endl;
+    bool run_upgrade(const std::vector<std::string_view> &package_names) {
+        std::vector<std::string> owned_names;
+        std::vector<std::string_view> names;
+        if ( package_names.empty() ) {
+            const auto roots = collect_installed_root_refs(false);
+            if ( !roots ) {
+                return false;
+            }
 
-            return upgrade_one_status::failed;
-        }
+            if ( roots->empty() ) {
+                std::cout << "nothing to upgrade\n";
 
-        const auto *new_entry = *resolved;
-        if ( is_non_installable_package(*new_entry) ) {
-            std::cerr << non_installable_package_message(*new_entry) << std::endl;
+                return true;
+            }
 
-            return upgrade_one_status::failed;
+            owned_names = std::move(*roots);
+            names.assign(owned_names.begin(), owned_names.end());
+        } else {
+            names.assign(package_names.begin(), package_names.end());
         }
 
         meta_reader reader{packages_dir(m_tree)};
-        std::vector<std::string> old_roots;
         auto installed = read_installed();
-        for ( const auto &rec: installed ) {
-            if ( rec.path == new_entry->path.to_string_view()
-                || archive_same_package_lineage(rec.path, *new_entry) )
-            {
-                old_roots.push_back(rec.path);
-                continue;
+
+        std::vector<const repository_entry *> new_entries;
+        std::vector<std::string> old_roots;
+        new_entries.reserve(names.size());
+        old_roots.reserve(installed.size());
+
+        for ( const auto name: names ) {
+            const auto resolved = resolve_package(m_index, name);
+            if ( !resolved ) {
+                std::cerr << "upgrade: " << name << ": " << resolved.error() << std::endl;
+
+                return false;
             }
 
-            if ( const auto *entry = find_entry(m_index, rec.path) ) {
-                if ( entry->rule.to_string_view() == new_entry->rule.to_string_view()
-                    && entry->artifact_id.to_string_view()
-                        == new_entry->artifact_id.to_string_view() )
+            const auto *new_entry = *resolved;
+            if ( is_non_installable_package(*new_entry) ) {
+                std::cerr << non_installable_package_message(*new_entry) << std::endl;
+
+                return false;
+            }
+
+            std::vector<std::string> roots_for_name;
+            for ( const auto &rec: installed ) {
+                if ( rec.path == new_entry->path.to_string_view()
+                    || archive_same_package_lineage(rec.path, *new_entry) )
                 {
-                    old_roots.push_back(rec.path);
+                    roots_for_name.push_back(rec.path);
+                    continue;
                 }
 
-                continue;
-            }
+                if ( const auto *entry = find_entry(m_index, rec.path) ) {
+                    if ( entry->rule.to_string_view() == new_entry->rule.to_string_view()
+                        && entry->artifact_id.to_string_view()
+                            == new_entry->artifact_id.to_string_view() )
+                    {
+                        roots_for_name.push_back(rec.path);
+                    }
 
-            try {
-                const auto info = reader.read_info(rec.path);
-
-                if ( info.rule.to_string_view() == new_entry->rule.to_string_view()
-                    && info.artifact_id.to_string_view()
-                        == new_entry->artifact_id.to_string_view() )
-                {
-                    old_roots.push_back(rec.path);
+                    continue;
                 }
-            } catch ( const std::exception & ) {
+
+                try {
+                    const auto info = reader.read_info(rec.path);
+
+                    if ( info.rule.to_string_view() == new_entry->rule.to_string_view()
+                        && info.artifact_id.to_string_view()
+                            == new_entry->artifact_id.to_string_view() )
+                    {
+                        roots_for_name.push_back(rec.path);
+                    }
+                } catch ( const std::exception & ) {
+                }
             }
+
+            if ( roots_for_name.empty() ) {
+                std::cerr << "not installed: " << name << std::endl;
+
+                return false;
+            }
+
+            new_entries.push_back(new_entry);
+            old_roots.insert(
+                 old_roots.end()
+                ,std::make_move_iterator(roots_for_name.begin())
+                ,std::make_move_iterator(roots_for_name.end())
+            );
         }
 
-        if ( old_roots.empty() ) {
-            std::cerr << "not installed: " << package_name << std::endl;
-
-            return upgrade_one_status::failed;
-        }
+        std::sort(old_roots.begin(), old_roots.end());
+        old_roots.erase(std::unique(old_roots.begin(), old_roots.end()), old_roots.end());
 
         std::deque<std::string> owned_keys;
         std::deque<std::vector<std::string>> owned_dep_names;
@@ -1044,14 +1073,16 @@ struct install_engine::impl {
         });
 
         path_set new_set;
-        add_self_closure(new_entry->path.to_string_view(), &new_set);
+        for ( const auto *new_entry: new_entries ) {
+            add_self_closure(new_entry->path.to_string_view(), &new_set);
+        }
 
         for ( const auto rel: new_set ) {
             const auto *entry = find_entry(m_index, rel);
             if ( entry && is_non_installable_package(*entry) ) {
                 std::cerr << non_installable_package_message(*entry) << std::endl;
 
-                return upgrade_one_status::failed;
+                return false;
             }
         }
 
@@ -1161,9 +1192,9 @@ struct install_engine::impl {
             try {
                 remove_order = dep_resolver::topo_sort(remove_nodes, sort_deps);
             } catch ( const dep_cycle_error &ex ) {
-                std::cerr << "upgrade: " << package_name << ": " << ex.what() << std::endl;
+                std::cerr << "upgrade: " << ex.what() << std::endl;
 
-                return upgrade_one_status::failed;
+                return false;
             }
 
             std::reverse(remove_order.begin(), remove_order.end());
@@ -1176,13 +1207,15 @@ struct install_engine::impl {
         try {
             unpack_order = dep_resolver::topo_sort(unpack_nodes, sort_deps);
         } catch ( const dep_cycle_error &ex ) {
-            std::cerr << "upgrade: " << package_name << ": " << ex.what() << std::endl;
+            std::cerr << "upgrade: " << ex.what() << std::endl;
 
-            return upgrade_one_status::failed;
+            return false;
         }
 
         if ( remove_order.empty() && to_replace.empty() && to_install.empty() ) {
-            return upgrade_one_status::noop;
+            std::cout << "nothing to upgrade\n";
+
+            return true;
         }
 
         std::cout << "Upgrade in " << m_variant << "  (" << m_tree.string() << "):\n";
@@ -1212,13 +1245,13 @@ struct install_engine::impl {
         }
 
         if ( flag(m_opts.dryrun) ) {
-            return upgrade_one_status::done;
+            return true;
         }
 
         if ( !prompt_yes_no() ) {
             std::cout << "cancelled\n";
 
-            return upgrade_one_status::cancelled;
+            return true;
         }
 
         std::vector<std::string_view> flagged_rels = to_install;
@@ -1227,7 +1260,7 @@ struct install_engine::impl {
         if ( !confirm_detections(m_index, flagged_rels) ) {
             std::cerr << "cancelled" << std::endl;
 
-            return upgrade_one_status::cancelled;
+            return true;
         }
 
         const auto previous_hold = m_root / ".carbide-previous";
@@ -1240,7 +1273,7 @@ struct install_engine::impl {
                 << ": " << hold_ec.message() << std::endl
             ;
 
-            return upgrade_one_status::failed;
+            return false;
         }
 
         std::vector<retired_archive> gone;
@@ -1286,7 +1319,7 @@ struct install_engine::impl {
             std::filesystem::remove_all(previous_hold, hold_ec);
             std::cerr << "cannot keep the previous archive: " << keep_failed << std::endl;
 
-            return upgrade_one_status::failed;
+            return false;
         }
 
         std::vector<std::string_view> fetch_rels;
@@ -1311,7 +1344,7 @@ struct install_engine::impl {
 
             std::filesystem::remove_all(previous_hold, hold_ec);
 
-            return upgrade_one_status::failed;
+            return false;
         }
 
         std::vector<std::string_view> uninstall_rels;
@@ -1334,7 +1367,7 @@ struct install_engine::impl {
             std::filesystem::remove_all(previous_hold, hold_ec);
             std::cerr << uninstall_error << std::endl;
 
-            return upgrade_one_status::failed;
+            return false;
         }
 
         for ( const auto &item: gone ) {
@@ -1383,14 +1416,14 @@ struct install_engine::impl {
             restore_upgrade();
             std::cerr << unpack_error << std::endl;
 
-            return upgrade_one_status::failed;
+            return false;
         }
 
         if ( !unpack_run_commands(pending_unpack, &kept, &made, &unpack_error) ) {
             restore_upgrade();
             std::cerr << unpack_error << std::endl;
 
-            return upgrade_one_status::failed;
+            return false;
         }
 
         for ( const auto &rel: remove_order ) {
@@ -1411,48 +1444,10 @@ struct install_engine::impl {
             std::cerr << write_error << std::endl;
             restore_upgrade();
 
-            return upgrade_one_status::failed;
+            return false;
         }
 
         std::filesystem::remove_all(previous_hold, hold_ec);
-
-        return upgrade_one_status::done;
-    }
-
-    bool run_upgrade(const std::vector<std::string_view> &package_names) {
-        std::vector<std::string> owned_names;
-        std::vector<std::string_view> names;
-        if ( package_names.empty() ) {
-            const auto roots = collect_installed_root_refs(false);
-            if ( !roots ) {
-                return false;
-            }
-
-            if ( roots->empty() ) {
-                std::cout << "nothing to upgrade\n";
-
-                return true;
-            }
-
-            owned_names = std::move(*roots);
-            names.assign(owned_names.begin(), owned_names.end());
-        } else {
-            names.assign(package_names.begin(), package_names.end());
-        }
-
-        bool any_done = false;
-        for ( const auto name: names ) {
-            switch ( run_upgrade_one(name) ) {
-                case upgrade_one_status::failed: return false;
-                case upgrade_one_status::noop: break;
-                case upgrade_one_status::done: any_done = true; break;
-                case upgrade_one_status::cancelled: return true;
-            }
-        }
-
-        if ( !any_done ) {
-            std::cout << "nothing to upgrade\n";
-        }
 
         return true;
     }
