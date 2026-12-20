@@ -108,6 +108,14 @@ void print_usage(const char *argv0) {
 /*************************************************************************************************/
 
 int main(int argc, char **argv) {
+    try {
+        carbide::pm::discard_replaced_executable(argv[0]);
+    } catch ( const std::exception &ex ) {
+        std::cerr << ex.what() << std::endl;
+
+        return EXIT_FAILURE;
+    }
+
     if ( argc < 2 || !argv[1] ) {
         print_usage(argv[0]);
 
@@ -174,7 +182,6 @@ int main(int argc, char **argv) {
         ;
         const bool list_available = view.available.value_or(false);
 
-        carbide::pm::discard_replaced_executable(argv[0]);
         const auto root = carbide::pm::detect_root(argv[0]);
         if ( const auto links = carbide::pm::ensure_installer_hardlinks(root); !links ) {
             std::cerr << links.error() << std::endl;
