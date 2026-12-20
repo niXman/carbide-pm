@@ -59,6 +59,10 @@ std::string format_mb(std::uint64_t bytes) {
 
 progress_bar::progress_bar(const progress_fn &cb)
     :m_cb{cb}
+    ,m_event{}
+    ,m_label{"Download"}
+    ,m_drawn_width{0}
+    ,m_active{false}
 {}
 
 void progress_bar::begin(
@@ -71,6 +75,7 @@ void progress_bar::begin(
     m_event = {};
     m_event.total_count = total_archives;
     m_event.aggregate_total = aggregate_total;
+    m_drawn_width = 0;
     emit();
 }
 
@@ -101,6 +106,18 @@ void progress_bar::on_archive_done(std::string_view archive_rel) {
     emit();
 }
 
+void progress_bar::complete() {
+    if ( !m_active ) {
+        return;
+    }
+
+    m_event.completed_count = m_event.total_count;
+    m_event.aggregate_done = m_event.aggregate_total;
+    m_event.bytes_done = m_event.bytes_total;
+    emit();
+    finish();
+}
+
 void progress_bar::finish() {
     if ( !m_active ) {
         return;
@@ -127,32 +144,41 @@ void progress_bar::emit() {
     const int width = 20;
     const int fill = ( pct * width ) / 100;
 
-    std::cout << '\r' << m_label << " [";
+    std::ostringstream line;
+    line << m_label << " [";
 
     for ( int i = 0; i < width; ++i ) {
         if ( i < fill - 1 ) {
-            std::cout << '=';
+            line << '=';
         } else if ( i == fill - 1 && fill > 0 ) {
-            std::cout << '>';
+            line << '>';
         } else {
-            std::cout << ' ';
+            line << ' ';
         }
     }
 
-    std::cout << "] " << pct << '%';
+    line << "] " << pct << '%';
 
     if ( m_event.aggregate_total > 0 ) {
-        std::cout
+        line
             << "  " << format_mb(m_event.aggregate_done) << '/'
             << format_mb(m_event.aggregate_total)
         ;
     }
 
-    std::cout
+    line
         << "  (" << m_event.completed_count << '/' << m_event.total_count << ")  "
         << m_event.archive_rel
-        << std::flush
     ;
+
+    auto text = line.str();
+    const auto content_width = text.size();
+    if ( content_width < m_drawn_width ) {
+        text.append(m_drawn_width - content_width, ' ');
+    }
+    m_drawn_width = text.size();
+
+    std::cout << '\r' << text << std::flush;
 }
 
 /*************************************************************************************************/

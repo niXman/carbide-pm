@@ -44,19 +44,28 @@ namespace carbide::pm {
 /*************************************************************************************************/
 
 struct progress_event {
+    progress_event()
+        :archive_rel{}
+        ,bytes_done{}
+        ,bytes_total{}
+        ,completed_count{}
+        ,total_count{}
+        ,aggregate_done{}
+        ,aggregate_total{}
+    {}
+
     std::string archive_rel;
-    std::uint64_t bytes_done{};
-    std::uint64_t bytes_total{};
-    std::size_t completed_count{};
-    std::size_t total_count{};
-    std::uint64_t aggregate_done{};
-    std::uint64_t aggregate_total{};
+    std::uint64_t bytes_done;
+    std::uint64_t bytes_total;
+    std::size_t completed_count;
+    std::size_t total_count;
+    std::uint64_t aggregate_done;
+    std::uint64_t aggregate_total;
 };
 
 using progress_fn = std::function<void(const progress_event &)>;
 
-class progress_bar {
-public:
+struct progress_bar {
     explicit progress_bar(const progress_fn &cb = {});
 
     void begin(
@@ -71,15 +80,17 @@ public:
         ,std::uint64_t aggregate_done
     );
     void on_archive_done(std::string_view archive_rel);
+    void complete();
     void finish();
 
 private:
     void emit();
 
     progress_fn m_cb;
-    progress_event m_event{};
-    std::string m_label{"Download"};
-    bool m_active{false};
+    progress_event m_event;
+    std::string m_label;
+    std::size_t m_drawn_width;
+    bool m_active;
 };
 
 /*************************************************************************************************/

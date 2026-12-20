@@ -3224,7 +3224,7 @@ private:
             bar.on_archive_done(rel);
         }
 
-        bar.finish();
+        bar.complete();
 
         return true;
     }
@@ -3293,7 +3293,7 @@ private:
             bar.on_archive_done(rel);
         }
 
-        bar.finish();
+        bar.complete();
 
         return true;
     }

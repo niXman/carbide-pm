@@ -160,11 +160,13 @@ fetch_result package_fetcher::download_items(
         ,on_done
     );
 
-    m_progress.finish();
-
     if ( !result.ok ) {
+        m_progress.finish();
+
         return {false, result.message};
     }
+
+    m_progress.complete();
 
     return {true, {}};
 }
