@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-set(CARBIDEPM_VERSION "0.1.0" CACHE STRING "Version baked into carbide-pm")
+set(CARBIDEPM_VERSION "1.0.0" CACHE STRING "Version baked into carbide-pm")
 set(CARBIDEPM_REVISION "0" CACHE STRING "Packaging revision baked into carbide-pm")
 
 project(carbide-pm
