@@ -44,6 +44,7 @@
 #include "meta_types.hpp"
 #include "os.hpp"
 #include "package_fetcher.hpp"
+#include "payload_hash.hpp"
 #include "progress_bar.hpp"
 #include "repository_index.hpp"
 #include "root_path.hpp"
@@ -102,6 +103,7 @@ struct plan_report {
     std::uint64_t deps_total_size{};
     std::uint64_t cache_hit_bytes{};
     std::uint64_t to_download_bytes{};
+    std::uint64_t to_unpack_bytes{};
     std::size_t to_download_count{};
     std::size_t conflict_check_skipped{};
     std::vector<std::string> install_order;
@@ -120,6 +122,7 @@ JSONREFL_METADATA(
     ,deps_total_size
     ,cache_hit_bytes
     ,to_download_bytes
+    ,to_unpack_bytes
     ,to_download_count
     ,conflict_check_skipped
     ,install_order
@@ -1171,6 +1174,48 @@ struct install_engine::impl {
         std::sort(to_replace.begin(), to_replace.end());
         std::sort(to_install.begin(), to_install.end());
 
+        struct payload_keep {
+            std::string old_path;
+            std::string new_path;
+        };
+        std::vector<payload_keep> to_keep;
+        string_uset keep_old;
+        string_uset keep_new;
+
+        auto consider_keep = [&](std::string_view old_rel, std::string_view new_rel) {
+            const auto *entry = find_entry(m_index, new_rel);
+            if ( entry == nullptr || keep_old.contains(old_rel) ) {
+                return;
+            }
+
+            std::string ignore;
+            if ( !payload_can_stay(old_rel, *entry, &ignore) ) {
+                return;
+            }
+
+            to_keep.push_back(payload_keep{std::string{old_rel}, std::string{new_rel}});
+            keep_old.insert(std::string{old_rel});
+            keep_new.insert(std::string{new_rel});
+        };
+
+        for ( const auto new_rel: to_install ) {
+            const auto *entry = find_entry(m_index, new_rel);
+            if ( entry == nullptr ) {
+                continue;
+            }
+
+            for ( const auto old_rel: to_remove ) {
+                if ( archive_same_package_lineage(old_rel, *entry) ) {
+                    consider_keep(old_rel, new_rel);
+                    break;
+                }
+            }
+        }
+
+        for ( const auto rel: to_replace ) {
+            consider_keep(rel, rel);
+        }
+
         std::vector<std::string_view> remove_nodes{to_remove.begin(), to_remove.end()};
         std::sort(remove_nodes.begin(), remove_nodes.end());
         std::vector<std::string> remove_order;
@@ -1200,6 +1245,10 @@ struct install_engine::impl {
             std::reverse(remove_order.begin(), remove_order.end());
         }
 
+        std::erase_if(remove_order, [&](const std::string &rel) {
+            return keep_old.contains(rel);
+        });
+
         std::vector<std::string_view> unpack_nodes{new_set.begin(), new_set.end()};
         std::sort(unpack_nodes.begin(), unpack_nodes.end());
         std::vector<std::string> unpack_order;
@@ -1228,18 +1277,45 @@ struct install_engine::impl {
             }
         }
 
-        if ( !to_replace.empty() ) {
+        if ( !to_keep.empty() ) {
+            std::cout << "  keep:\n";
+
+            for ( const auto &item: to_keep ) {
+                std::cout << "    " << item.old_path;
+                if ( item.old_path != item.new_path ) {
+                    std::cout << " -> " << item.new_path;
+                }
+
+                std::cout << std::endl;
+            }
+        }
+
+        const bool show_replace = std::ranges::any_of(to_replace, [&](std::string_view rel) {
+            return !keep_new.contains(rel);
+        });
+        if ( show_replace ) {
             std::cout << "  replace:\n";
 
             for ( const auto &rel: to_replace ) {
+                if ( keep_new.contains(rel) ) {
+                    continue;
+                }
+
                 std::cout << "    " << rel << std::endl;
             }
         }
 
-        if ( !to_install.empty() ) {
+        const bool show_install = std::ranges::any_of(to_install, [&](std::string_view rel) {
+            return !keep_new.contains(rel);
+        });
+        if ( show_install ) {
             std::cout << "  install:\n";
 
             for ( const auto &rel: to_install ) {
+                if ( keep_new.contains(rel) ) {
+                    continue;
+                }
+
                 std::cout << "    " << rel << std::endl;
             }
         }
@@ -1312,6 +1388,10 @@ struct install_engine::impl {
         }
 
         for ( const auto rel: to_replace ) {
+            if ( keep_new.contains(rel) ) {
+                continue;
+            }
+
             take_retired(rel, true);
         }
 
@@ -1328,12 +1408,47 @@ struct install_engine::impl {
 
         for ( const auto rel: to_install ) {
             fetch_rels.push_back(rel);
-            need_unpack.insert(rel);
+            if ( !keep_new.contains(rel) ) {
+                need_unpack.insert(rel);
+            }
         }
 
         for ( const auto rel: to_replace ) {
             fetch_rels.push_back(rel);
-            need_unpack.insert(rel);
+            if ( !keep_new.contains(rel) ) {
+                need_unpack.insert(rel);
+            }
+        }
+
+        std::uint64_t upgrade_need = 0;
+        for ( const auto rel: fetch_rels ) {
+            const auto *entry = find_entry(m_index, rel);
+            if ( entry == nullptr ) {
+                continue;
+            }
+
+            if ( !archive_cached(packages, rel, entry->sha256.to_string_view()) ) {
+                upgrade_need += entry->size.to_uint64().value_or(0);
+            }
+
+            if ( need_unpack.contains(rel) ) {
+                upgrade_need += entry->payload_size.to_uint64().value_or(0);
+            }
+        }
+
+        std::error_code space_ec;
+        const auto space = std::filesystem::space(m_tree, space_ec);
+        if ( space_ec || space.available < upgrade_need ) {
+            std::cerr
+                << "not enough free space: need " << upgrade_need
+                << " bytes, have "
+                << ( space_ec ? 0 : space.available )
+                << " bytes"
+                << std::endl
+            ;
+            std::filesystem::remove_all(previous_hold, hold_ec);
+
+            return false;
         }
 
         if ( !fetch_archives(m_index, fetch_rels) ) {
@@ -1345,6 +1460,58 @@ struct install_engine::impl {
             std::filesystem::remove_all(previous_hold, hold_ec);
 
             return false;
+        }
+
+        for ( const auto &item: to_keep ) {
+            const auto *entry = find_entry(m_index, item.new_path);
+            std::string keep_error;
+            if ( entry == nullptr || !payload_can_stay(item.old_path, *entry, &keep_error) ) {
+                std::cerr
+                    << ( keep_error.empty()
+                        ? "kept payload changed after download: " + item.new_path
+                        : keep_error )
+                    << std::endl
+                ;
+                std::string restore_error;
+                if ( !put_back_copies(gone, &restore_error) ) {
+                    std::cerr << restore_error << std::endl;
+                }
+
+                std::filesystem::remove_all(previous_hold, hold_ec);
+
+                return false;
+            }
+
+            std::vector<std::string> new_files;
+            std::vector<std::string> new_cmds;
+            std::uint64_t new_size = 0;
+            std::string new_sha;
+            if ( !read_payload_meta(
+                    item.new_path
+                    ,&new_files
+                    ,&new_cmds
+                    ,&new_size
+                    ,&new_sha
+                    ,&keep_error)
+                || new_sha != entry->payload_sha256.to_string_view()
+                || new_files != value_strings(entry->files)
+                || new_cmds != value_strings(entry->target_cmds) )
+            {
+                std::cerr
+                    << ( keep_error.empty()
+                        ? item.new_path + ": archive payload does not match index"
+                        : keep_error )
+                    << std::endl
+                ;
+                std::string restore_error;
+                if ( !put_back_copies(gone, &restore_error) ) {
+                    std::cerr << restore_error << std::endl;
+                }
+
+                std::filesystem::remove_all(previous_hold, hold_ec);
+
+                return false;
+            }
         }
 
         std::vector<std::string_view> uninstall_rels;
@@ -1428,6 +1595,24 @@ struct install_engine::impl {
 
         for ( const auto &rel: remove_order ) {
             installed_erase(&installed, rel);
+        }
+
+        for ( const auto &item: to_keep ) {
+            std::vector<std::string> created;
+            if ( const auto *rec = find_installed(installed, item.old_path) ) {
+                created = rec->created;
+            }
+
+            if ( item.old_path != item.new_path ) {
+                installed_erase(&installed, item.old_path);
+            }
+
+            installed_upsert(
+                 &installed
+                ,item.new_path
+                ,index_sha256(m_index, item.new_path)
+                ,created
+            );
         }
 
         for ( const auto &rec: made ) {
@@ -1721,6 +1906,62 @@ struct install_engine::impl {
         return run_list_installed();
     }
 
+    bool run_verify(const std::vector<std::string_view> &package_names) {
+        const auto installed = read_installed();
+        if ( installed.empty() ) {
+            std::cout << "nothing installed" << std::endl;
+
+            return package_names.empty();
+        }
+
+        std::vector<std::string_view> targets;
+        if ( package_names.empty() ) {
+            targets.reserve(installed.size());
+            for ( const auto &rec: installed ) {
+                targets.emplace_back(rec.path);
+            }
+        } else {
+            meta_reader reader{packages_dir(m_tree)};
+            for ( const auto name: package_names ) {
+                const installed_record *found = find_installed(installed, name);
+                if ( found == nullptr ) {
+                    for ( const auto &rec: installed ) {
+                        try {
+                            const auto info = reader.read_info(rec.path);
+                            if ( info.name.to_string_view() == name ) {
+                                found = &rec;
+                                break;
+                            }
+                        } catch ( const std::exception & ) {
+                        }
+                    }
+                }
+
+                if ( found == nullptr ) {
+                    std::cerr << "not installed: " << name << std::endl;
+
+                    return false;
+                }
+
+                targets.emplace_back(found->path);
+            }
+        }
+
+        bool ok = true;
+        for ( const auto rel: targets ) {
+            std::string error;
+            if ( !verify_archive_payload(rel, &error) ) {
+                std::cerr << error << std::endl;
+                ok = false;
+                continue;
+            }
+
+            std::cout << "ok " << rel << std::endl;
+        }
+
+        return ok;
+    }
+
     bool run_search(std::string_view query) {
         if ( query.empty() ) {
             std::cerr << "search needs text" << std::endl;
@@ -1918,6 +2159,10 @@ private:
                 ++report.to_download_count;
                 report.to_download_bytes += size;
             }
+
+            if ( dep ) {
+                report.to_unpack_bytes += dep->payload_size.to_uint64().value_or(0);
+            }
         }
 
         fill_plan_conflicts(&report);
@@ -1968,6 +2213,137 @@ private:
             }
         } catch ( const std::exception & ) {
         }
+    }
+
+    std::vector<std::string> value_strings(const std::vector<jsonrefl::value_t> &items) const {
+        std::vector<std::string> out;
+        out.reserve(items.size());
+        for ( const auto &item: items ) {
+            out.emplace_back(item.to_string_view());
+        }
+
+        return out;
+    }
+
+    bool read_payload_meta(
+         std::string_view rel
+        ,std::vector<std::string> *files
+        ,std::vector<std::string> *cmds
+        ,std::uint64_t *payload_size
+        ,std::string *payload_sha256
+        ,std::string *error) const
+    {
+        try {
+            meta_reader reader{packages_dir(m_tree)};
+            const auto info = reader.read_info(rel);
+            const auto size = info.payload_size.to_uint64();
+            const auto sha = info.payload_sha256.to_string_view();
+            if ( !size || !is_payload_sha256(sha) ) {
+                *error = std::string{rel} + ": payload fields missing";
+
+                return false;
+            }
+
+            if ( files ) {
+                *files = value_strings(info.files);
+            }
+
+            if ( cmds ) {
+                *cmds = value_strings(info.target_cmds);
+            }
+
+            *payload_size = *size;
+            *payload_sha256 = std::string{sha};
+
+            return true;
+        } catch ( const std::exception &ex ) {
+            *error = ex.what();
+
+            return false;
+        }
+    }
+
+    bool verify_archive_payload(std::string_view rel, std::string *error) const {
+        std::vector<std::string> files;
+        std::uint64_t payload_size = 0;
+        std::string payload_sha256;
+        if ( !read_payload_meta(rel, &files, nullptr, &payload_size, &payload_sha256, error) ) {
+            return false;
+        }
+
+        if ( const auto *entry = find_entry(m_index, rel) ) {
+            const auto index_size = entry->payload_size.to_uint64();
+            const auto index_sha = entry->payload_sha256.to_string_view();
+            if ( !index_size || *index_size != payload_size || index_sha != payload_sha256 ) {
+                *error = std::string{rel} + ": archive payload does not match index";
+
+                return false;
+            }
+        }
+
+        const auto checked = verify_tree_payload(m_tree, files, payload_size, payload_sha256);
+        if ( !checked ) {
+            *error = std::string{rel} + ": " + checked.error();
+
+            return false;
+        }
+
+        return true;
+    }
+
+    std::uint64_t unpack_progress_bytes(std::string_view rel) const {
+        if ( const auto *entry = find_entry(m_index, rel) ) {
+            if ( const auto size = entry->payload_size.to_uint64() ) {
+                return *size;
+            }
+        }
+
+        std::vector<std::string> files;
+        std::uint64_t payload_size = 0;
+        std::string payload_sha256;
+        std::string error;
+        if ( read_payload_meta(rel, &files, nullptr, &payload_size, &payload_sha256, &error) ) {
+            return payload_size;
+        }
+
+        return 0;
+    }
+
+    bool payload_can_stay(
+         std::string_view old_rel
+        ,const repository_entry &next
+        ,std::string *error) const
+    {
+        std::vector<std::string> old_files;
+        std::vector<std::string> old_cmds;
+        std::uint64_t old_size = 0;
+        std::string old_sha;
+        if ( !read_payload_meta(old_rel, &old_files, &old_cmds, &old_size, &old_sha, error) ) {
+            return false;
+        }
+
+        const auto next_size = next.payload_size.to_uint64();
+        const auto next_sha = next.payload_sha256.to_string_view();
+        if ( !next_size || old_size != *next_size || old_sha != next_sha ) {
+            return false;
+        }
+
+        if ( old_files != value_strings(next.files)
+            || old_cmds != value_strings(next.target_cmds) )
+        {
+            return false;
+        }
+
+        const auto checked = verify_tree_payload(m_tree, old_files, old_size, old_sha);
+        if ( !checked ) {
+            if ( error ) {
+                error->clear();
+            }
+
+            return false;
+        }
+
+        return true;
     }
 
     bool claimed_paths_from_entry(
@@ -2331,6 +2707,13 @@ private:
                 return false;
             }
 
+            if ( !verify_archive_payload(rel, error) ) {
+                rollback_unpacked(unpacked, created, saved, error);
+                std::filesystem::remove_all(hold, ec);
+
+                return false;
+            }
+
             std::vector<std::string> lines;
             try {
                 lines = read_command_lines(rel);
@@ -2433,6 +2816,15 @@ private:
                 return false;
             }
 
+            if ( !verify_archive_payload(rel, &unpack_error) ) {
+                *error += "\n";
+                *error += rel;
+                *error += ": restore payload failed: ";
+                *error += unpack_error;
+
+                return false;
+            }
+
             std::vector<std::string> lines;
             try {
                 lines = read_command_lines(rel);
@@ -2521,6 +2913,22 @@ private:
             std::cout << "cancelled" << std::endl;
 
             return true;
+        }
+
+        std::error_code space_ec;
+        const auto space_path = std::filesystem::exists(m_tree) ? m_tree : m_root;
+        const auto space = std::filesystem::space(space_path, space_ec);
+        const auto need = report->to_download_bytes + report->to_unpack_bytes;
+        if ( space_ec || space.available < need ) {
+            std::cerr
+                << "not enough free space: need " << need
+                << " bytes, have "
+                << ( space_ec ? 0 : space.available )
+                << " bytes"
+                << std::endl
+            ;
+
+            return false;
         }
 
         const auto rels = as_views(report->install_order);
@@ -2666,6 +3074,7 @@ private:
             ;
         }
         std::cout << std::endl;
+        std::cout << "To unpack  :  " << report.to_unpack_bytes << " bytes" << std::endl;
 
         if ( report.conflict_check_skipped != 0 ) {
             std::cout
@@ -3194,7 +3603,7 @@ private:
         std::vector<std::uint64_t> totals;
         totals.reserve(rels.size());
         for ( const auto &rel: rels ) {
-            const auto total = unpack_payload_bytes(m_tree, rel);
+            const auto total = unpack_progress_bytes(rel);
             totals.push_back(total);
             aggregate_total += total;
         }
@@ -3501,6 +3910,9 @@ bool install_engine::run_upgrade_myself() { return m_impl->run_upgrade_myself();
 bool install_engine::run_list() const { return m_impl->run_list(); }
 
 bool install_engine::run_search(std::string_view query) { return m_impl->run_search(query); }
+
+bool install_engine::run_verify(const std::vector<std::string_view> &package_names)
+{ return m_impl->run_verify(package_names); }
 
 /*************************************************************************************************/
 

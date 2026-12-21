@@ -76,6 +76,7 @@ struct install_engine {
     bool run_upgrade_myself();
     bool run_list() const;
     bool run_search(std::string_view query);
+    bool run_verify(const std::vector<std::string_view> &package_names);
 
 private:
     struct impl;

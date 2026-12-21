@@ -49,6 +49,7 @@ static const std::pair<command, std::string_view> k_commands[] = {
     ,{command::update   , "update"}
     ,{command::list     , "list"}
     ,{command::search   , "search"}
+    ,{command::verify   , "verify"}
 };
 
 /*************************************************************************************************/

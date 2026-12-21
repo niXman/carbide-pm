@@ -37,6 +37,7 @@
 #include "http_fetch.hpp"
 #include "index_signature.hpp"
 #include "meta_types.hpp"
+#include "payload_hash.hpp"
 #include "root_path.hpp"
 
 #include <algorithm>
@@ -350,13 +351,28 @@ index_from_signed_bytes(
     }
 
     const auto schema = index.schema_version.to_uint64();
-    if ( !schema || *schema != 2 ) {
-        return std::unexpected<std::string>{"unsupported index schema_version (want 2)"};
+    if ( !schema || *schema != 3 ) {
+        return std::unexpected<std::string>{"unsupported index schema_version (want 3)"};
     }
 
     const auto base_url = index.base_url.to_string_view();
     if ( !base_url.empty() && base_url.back() != '/' ) {
         return std::unexpected<std::string>{"index base_url must end with /"};
+    }
+
+    for ( const auto &entry: index.archives ) {
+        const auto path = entry.path.to_string_view();
+        if ( !entry.payload_size.to_uint64() ) {
+            return std::unexpected{
+                "index payload_size missing for " + std::string{path}
+            };
+        }
+
+        if ( !is_payload_sha256(entry.payload_sha256.to_string_view()) ) {
+            return std::unexpected{
+                "index payload_sha256 missing for " + std::string{path}
+            };
+        }
     }
 
     return index;

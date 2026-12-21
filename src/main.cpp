@@ -82,6 +82,7 @@ void print_usage(const char *argv0) {
         << "  " << argv0 << " upgrade --myself\n"
         << "  " << argv0 << " plan <package>... [options]\n"
         << "  " << argv0 << " search <text> [options]\n"
+        << "  " << argv0 << " verify [package]... [options]\n"
         << "  " << argv0 << " update [options]\n"
         << "  " << argv0
         << " list [--installed | --available | --export [--versions]] [options]\n\n"
@@ -269,7 +270,9 @@ int main(int argc, char **argv) {
 
         std::optional<carbide::pm::repository_index> previous_index;
         const auto index = [&]() -> std::optional<carbide::pm::repository_index> {
-            const bool needs_index = cmd != carbide::pm::command::list || list_available;
+            const bool needs_index = ( cmd != carbide::pm::command::list || list_available )
+                && cmd != carbide::pm::command::verify
+            ;
             if ( !needs_index ) {
                 return carbide::pm::repository_index{};
             }
@@ -326,6 +329,7 @@ int main(int argc, char **argv) {
                         ,previous_index ? std::addressof(*previous_index) : nullptr
                     );
                 case carbide::pm::command::list:      return engine.run_list();
+                case carbide::pm::command::verify:    return engine.run_verify(package_names);
                 case carbide::pm::command::search: {
                     const auto query = package_names.empty()
                         ? std::string_view{}

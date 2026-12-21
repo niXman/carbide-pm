@@ -62,6 +62,8 @@ add_executable(carbide-pm
     src/package_fetcher.cpp
     include/unpacker.hpp
     src/unpacker.cpp
+    include/payload_hash.hpp
+    src/payload_hash.cpp
     include/install_engine.hpp
     src/install_engine.cpp
     include/uninstall_plan.hpp
