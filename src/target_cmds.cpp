@@ -1709,6 +1709,7 @@ void restore_snapshots(const std::vector<path_snapshot> &saved) {
             && std::filesystem::is_directory(item.saved, ec)
             && !ec
         ;
+        std::filesystem::create_directories(item.original.parent_path(), ec);
         if ( directory ) {
             fops::cp(item.saved, item.original, true, true);
         } else {

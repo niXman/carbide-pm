@@ -1339,7 +1339,7 @@ struct install_engine::impl {
             return true;
         }
 
-        const auto previous_hold = m_root / ".carbide-previous";
+        const auto previous_hold = m_tree / ".carbide-previous";
         std::error_code hold_ec;
         std::filesystem::remove_all(previous_hold, hold_ec);
         std::filesystem::create_directories(previous_hold, hold_ec);
@@ -1514,6 +1514,46 @@ struct install_engine::impl {
             }
         }
 
+        std::vector<std::string_view> pending_unpack;
+
+        for ( const auto &rel: unpack_order ) {
+            if ( need_unpack.contains(rel) ) {
+                pending_unpack.emplace_back(rel);
+            }
+        }
+
+        string_uset leaving;
+        string_uset kept;
+        leaving.reserve(gone.size());
+        for ( const auto &item: gone ) {
+            leaving.insert(item.rel);
+            for ( const auto &file: item.files ) {
+                if ( !file.empty() ) {
+                    kept.insert(canonical_rel(file));
+                }
+            }
+
+            for ( const auto &made_path: item.created ) {
+                if ( !made_path.empty() ) {
+                    kept.insert(canonical_rel(made_path));
+                }
+            }
+        }
+
+        std::string unpack_error;
+        std::vector<installed_record> made;
+        if ( !check_unpack_conflicts(pending_unpack, &leaving, &unpack_error) ) {
+            std::string restore_error;
+            if ( !put_back_copies(gone, &restore_error) ) {
+                std::cerr << restore_error << std::endl;
+            }
+
+            std::filesystem::remove_all(previous_hold, hold_ec);
+            std::cerr << unpack_error << std::endl;
+
+            return false;
+        }
+
         std::vector<std::string_view> uninstall_rels;
         uninstall_rels.reserve(gone.size());
         for ( const auto &item: gone ) {
@@ -1541,29 +1581,6 @@ struct install_engine::impl {
             remove_recorded_paths(item.created);
         }
 
-        std::vector<std::string_view> pending_unpack;
-
-        for ( const auto &rel: unpack_order ) {
-            if ( need_unpack.contains(rel) ) {
-                pending_unpack.emplace_back(rel);
-            }
-        }
-
-        string_uset kept;
-        for ( const auto &item: gone ) {
-            for ( const auto &file: item.files ) {
-                if ( !file.empty() ) {
-                    kept.insert(canonical_rel(file));
-                }
-            }
-        }
-
-        for ( const auto &rel: pending_unpack ) {
-            remember_files(rel, &kept);
-        }
-
-        std::string unpack_error;
-        std::vector<installed_record> made;
         auto restore_upgrade = [&]() {
             std::vector<std::string> restore_order;
             restore_order.reserve(remove_order.size() + to_replace.size());
@@ -1575,16 +1592,10 @@ struct install_engine::impl {
                 restore_order.emplace_back(rel);
             }
 
+            remove_new_only_files(made, gone);
             restore_previous(gone, restore_order, &unpack_error);
             std::filesystem::remove_all(previous_hold, hold_ec);
         };
-
-        if ( !check_unpack_conflicts(pending_unpack, &kept, &unpack_error) ) {
-            restore_upgrade();
-            std::cerr << unpack_error << std::endl;
-
-            return false;
-        }
 
         if ( !unpack_run_commands(pending_unpack, &kept, &made, &unpack_error) ) {
             restore_upgrade();
@@ -1956,6 +1967,12 @@ struct install_engine::impl {
                 continue;
             }
 
+            if ( !verify_created_paths(rel, find_installed(installed, rel), &error) ) {
+                std::cerr << error << std::endl;
+                ok = false;
+                continue;
+            }
+
             std::cout << "ok " << rel << std::endl;
         }
 
@@ -2170,7 +2187,9 @@ private:
         return report;
     }
 
-    std::filesystem::path rollback_hold() const { return m_root / ".carbide-rollback"; }
+    std::filesystem::path rollback_hold() const { return m_tree / ".carbide-rollback"; }
+
+    std::filesystem::path replaced_hold() const { return m_tree / ".carbide-replaced"; }
 
     std::string canonical_rel(std::string_view text) const {
         std::string raw;
@@ -2201,18 +2220,6 @@ private:
         }
 
         return canonical_rel(rel);
-    }
-
-    void remember_files(std::string_view rel, string_uset *kept) const {
-        meta_reader reader{packages_dir(m_tree)};
-        try {
-            for ( const auto &file: reader.read_files_list(rel) ) {
-                if ( !file.empty() ) {
-                    kept->insert(canonical_rel(file));
-                }
-            }
-        } catch ( const std::exception & ) {
-        }
     }
 
     std::vector<std::string> value_strings(const std::vector<jsonrefl::value_t> &items) const {
@@ -2286,6 +2293,54 @@ private:
             *error = std::string{rel} + ": " + checked.error();
 
             return false;
+        }
+
+        return true;
+    }
+
+    bool verify_created_paths(
+         std::string_view rel
+        ,const installed_record *rec
+        ,std::string *error) const
+    {
+        std::vector<std::string> dests;
+        if ( rec != nullptr ) {
+            dests = rec->created;
+        }
+
+        try {
+            const auto lines = read_command_lines(rel);
+            std::vector<std::string_view> views;
+            views.reserve(lines.size());
+            for ( const auto &line: lines ) {
+                views.emplace_back(line);
+            }
+
+            collect_link_destinations(views, &dests);
+        } catch ( const std::exception &ex ) {
+            *error = std::string{rel} + ": " + ex.what();
+
+            return false;
+        }
+
+        string_uset seen;
+        for ( const auto &path: dests ) {
+            if ( path.empty() ) {
+                continue;
+            }
+
+            const auto canon = canonical_rel(path);
+            if ( !seen.insert(canon).second ) {
+                continue;
+            }
+
+            const auto abs = (m_tree / canon).lexically_normal();
+            std::error_code ec;
+            if ( !std::filesystem::exists(abs, ec) || ec ) {
+                *error = std::string{rel} + ": missing created path " + canon;
+
+                return false;
+            }
         }
 
         return true;
@@ -2529,7 +2584,7 @@ private:
 
     bool check_unpack_conflicts(
          std::span<const std::string_view> rels
-        ,const string_uset *kept
+        ,const string_uset *leaving
         ,std::string *error) const
     {
         if ( flag(m_opts.force) ) {
@@ -2556,13 +2611,22 @@ private:
                 }
 
                 const auto canon = canonical_rel(path);
-                if ( kept != nullptr && kept->contains(canon) ) {
-                    continue;
-                }
-
                 const auto [it, inserted] = claimed.emplace(canon, rel);
                 if ( !inserted && it->second != rel ) {
                     conflicts.push_back(conflict_line(rel, canon, owned, it->second));
+
+                    continue;
+                }
+
+                const auto owner = owned.find(canon);
+                if ( owner != owned.end() ) {
+                    if ( leaving != nullptr && leaving->contains(owner->second) ) {
+                        continue;
+                    }
+
+                    if ( owner->second != rel ) {
+                        conflicts.push_back(conflict_line(rel, canon, owned));
+                    }
 
                     continue;
                 }
@@ -2588,6 +2652,116 @@ private:
         }
 
         return false;
+    }
+
+    bool snapshot_retired_files(
+         const std::vector<retired_archive> &retiring
+        ,const std::filesystem::path &hold
+        ,std::vector<path_snapshot> *saved
+        ,std::string *error) const
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(hold, ec);
+        if ( ec ) {
+            *error = "cannot prepare replacement storage: " + hold.string();
+
+            return false;
+        }
+
+        const auto tree_n = m_tree.lexically_normal();
+        const auto packages_n = packages_dir(m_tree).lexically_normal();
+        auto take = [&](std::string_view rel) -> bool {
+            if ( rel.empty() ) {
+                return true;
+            }
+
+            const auto dest = (m_tree / rel).lexically_normal();
+            if ( dest == tree_n || !path_under(tree_n, dest) || path_under(packages_n, dest) ) {
+                return true;
+            }
+
+            if ( !std::filesystem::exists(dest, ec) || ec ) {
+                return true;
+            }
+
+            const std::filesystem::path copy =
+                hold / ("snap-" + std::to_string(saved->size()));
+            std::filesystem::path link_target;
+            const int kind = fops::readlink(dest, &link_target);
+            const bool directory = kind != 0
+                && std::filesystem::is_directory(dest, ec)
+                && !ec
+            ;
+            if ( fops::cp(dest, copy, false, directory) != 0 ) {
+                *error = "cannot snapshot " + std::string{rel};
+
+                return false;
+            }
+
+            saved->push_back(path_snapshot{dest, copy});
+
+            return true;
+        };
+
+        for ( const auto &item: retiring ) {
+            for ( const auto &file: item.files ) {
+                if ( !take(file) ) {
+                    return false;
+                }
+            }
+
+            for ( const auto &made: item.created ) {
+                if ( !take(made) ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    void remove_new_only_files(
+         const std::vector<installed_record> &made
+        ,const std::vector<retired_archive> &gone) const
+    {
+        string_uset keep;
+        for ( const auto &item: gone ) {
+            for ( const auto &file: item.files ) {
+                if ( !file.empty() ) {
+                    keep.insert(canonical_rel(file));
+                }
+            }
+
+            for ( const auto &created: item.created ) {
+                if ( !created.empty() ) {
+                    keep.insert(canonical_rel(created));
+                }
+            }
+        }
+
+        std::vector<std::string> drop;
+        for ( const auto &rec: made ) {
+            std::vector<std::string> paths;
+            if ( !try_claimed_paths(rec.path, &paths) ) {
+                paths = rec.created;
+            } else {
+                paths.insert(paths.end(), rec.created.begin(), rec.created.end());
+            }
+
+            for ( const auto &path: paths ) {
+                if ( path.empty() ) {
+                    continue;
+                }
+
+                const auto canon = canonical_rel(path);
+                if ( !keep.contains(canon) ) {
+                    drop.push_back(canon);
+                }
+            }
+        }
+
+        remove_listed_files(drop);
+        remove_recorded_paths(drop);
     }
 
     void remove_listed_files(const std::vector<std::string> &rels) const {
@@ -2972,33 +3146,55 @@ private:
             return false;
         }
 
-        for ( const auto &item: retiring ) {
-            remove_listed_files(item.files);
-            remove_recorded_paths(item.created);
-        }
-
+        string_uset leaving;
         string_uset kept;
+        leaving.reserve(retiring.size());
         for ( const auto &item: retiring ) {
+            leaving.insert(item.rel);
             for ( const auto &file: item.files ) {
                 if ( !file.empty() ) {
                     kept.insert(canonical_rel(file));
                 }
             }
-        }
 
-        for ( const auto &rel: pending_unpack ) {
-            remember_files(rel, &kept);
+            for ( const auto &made_path: item.created ) {
+                if ( !made_path.empty() ) {
+                    kept.insert(canonical_rel(made_path));
+                }
+            }
         }
 
         std::string unpack_error;
-        std::vector<installed_record> made;
-        if ( !check_unpack_conflicts(pending_unpack, &kept, &unpack_error) ) {
+        if ( !check_unpack_conflicts(pending_unpack, &leaving, &unpack_error) ) {
             std::cerr << unpack_error << std::endl;
 
             return false;
         }
 
+        const auto replaced = replaced_hold();
+        std::error_code replaced_ec;
+        std::filesystem::remove_all(replaced, replaced_ec);
+        std::vector<path_snapshot> replaced_saved;
+        if ( !retiring.empty() && !snapshot_retired_files(retiring, replaced, &replaced_saved, &unpack_error) ) {
+            std::filesystem::remove_all(replaced, replaced_ec);
+            std::cerr << unpack_error << std::endl;
+
+            return false;
+        }
+
+        auto restore_replaced = [&]() {
+            restore_snapshots(replaced_saved);
+            std::filesystem::remove_all(replaced, replaced_ec);
+        };
+
+        for ( const auto &item: retiring ) {
+            remove_listed_files(item.files);
+            remove_recorded_paths(item.created);
+        }
+
+        std::vector<installed_record> made;
         if ( !unpack_run_commands(pending_unpack, &kept, &made, &unpack_error) ) {
+            restore_replaced();
             std::cerr << unpack_error << std::endl;
 
             return false;
@@ -3023,8 +3219,12 @@ private:
                 remove_recorded_paths(rec.created);
             }
 
+            restore_replaced();
+
             return false;
         }
+
+        std::filesystem::remove_all(replaced, replaced_ec);
 
         return true;
     }

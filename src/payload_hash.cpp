@@ -49,9 +49,7 @@ namespace carbide::pm {
 
 /*************************************************************************************************/
 
-namespace {
-
-std::string hex_lower(const unsigned char *digest, unsigned digest_len) {
+static std::string hex_lower(const unsigned char *digest, unsigned digest_len) {
     static constexpr char k_hex[] = "0123456789abcdef";
     std::string out;
     out.resize(static_cast<std::size_t>(digest_len) * 2);
@@ -63,7 +61,7 @@ std::string hex_lower(const unsigned char *digest, unsigned digest_len) {
     return out;
 }
 
-bool path_is_safe(std::string_view rel) noexcept {
+static bool path_is_safe(std::string_view rel) noexcept {
     if ( rel.empty() || rel.front() == '/' || rel.front() == '\\' ) {
         return false;
     }
@@ -82,11 +80,9 @@ bool path_is_safe(std::string_view rel) noexcept {
     return true;
 }
 
-bool digest_update(EVP_MD_CTX *ctx, const void *data, std::size_t size) {
+static bool digest_update(EVP_MD_CTX *ctx, const void *data, std::size_t size) {
     return ::EVP_DigestUpdate(ctx, data, size) == 1;
 }
-
-} // namespace
 
 /*************************************************************************************************/
 
