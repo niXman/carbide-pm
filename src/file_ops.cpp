@@ -91,7 +91,13 @@ int hardlink(const std::filesystem::path &existing, const std::filesystem::path 
 int symlink(const std::filesystem::path &target, const std::filesystem::path &link_path) {
     std::error_code ec;
 #ifdef _WIN32
-    std::filesystem::create_symlink(windows_link_target(target), link_path, ec);
+    const auto to = windows_link_target(target);
+    if ( std::filesystem::is_directory(target, ec) ) {
+        std::filesystem::create_directory_symlink(to, link_path, ec);
+    } else {
+        ec.clear();
+        std::filesystem::create_symlink(to, link_path, ec);
+    }
 #else
     std::filesystem::create_symlink(target, link_path, ec);
 #endif
@@ -231,18 +237,21 @@ int hardlink(const std::filesystem::path &existing, const std::filesystem::path 
 int symlink(const std::filesystem::path &target, const std::filesystem::path &link_path) {
     const auto to = windows_link_target(target);
     const auto at = link_path.wstring();
-    auto created = ::CreateSymbolicLinkW(
-         at.c_str()
-        ,to.c_str()
-        ,SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
-    );
+    DWORD flags = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
+    std::error_code ec;
+    if ( std::filesystem::is_directory(target, ec) ) {
+        flags |= SYMBOLIC_LINK_FLAG_DIRECTORY;
+    }
+
+    auto created = ::CreateSymbolicLinkW(at.c_str(), to.c_str(), flags);
     if ( created ) {
         return 0;
     }
 
     auto code = ::GetLastError();
     if ( code == ERROR_INVALID_PARAMETER ) {
-        created = ::CreateSymbolicLinkW(at.c_str(), to.c_str(), 0);
+        flags &= ~static_cast<DWORD>(SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
+        created = ::CreateSymbolicLinkW(at.c_str(), to.c_str(), flags);
         if ( created ) {
             return 0;
         }
