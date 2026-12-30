@@ -390,18 +390,6 @@ int rm(const std::filesystem::path &path, bool force) {
 
 /*************************************************************************************************/
 
-int symlink_or_hardlink(
-     const std::filesystem::path &target
-    ,const std::filesystem::path &link_path)
-{
-    const int rc = symlink(target, link_path);
-    if ( rc == EPERM || rc == EACCES ) {
-        return hardlink(target, link_path);
-    }
-
-    return rc;
-}
-
 /*************************************************************************************************/
 
 bool extension_equal(std::string_view got, std::string_view wanted) {

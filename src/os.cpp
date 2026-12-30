@@ -215,6 +215,58 @@ void console_write_highlighted(
 
 /*************************************************************************************************/
 
+bool developer_mode_enabled() {
+#ifndef _WIN32
+    return true;
+#else
+    wchar_t temp_dir[MAX_PATH];
+    const auto dir_len = ::GetTempPathW(MAX_PATH, temp_dir);
+    if ( dir_len == 0 || dir_len >= MAX_PATH ) {
+        return false;
+    }
+
+    wchar_t target[MAX_PATH];
+    if ( ::GetTempFileNameW(temp_dir, L"cbd", 0, target) == 0 ) {
+        return false;
+    }
+
+    wchar_t link_path[MAX_PATH];
+    if ( ::GetTempFileNameW(temp_dir, L"cbl", 0, link_path) == 0 ) {
+        ::DeleteFileW(target);
+
+        return false;
+    }
+
+    ::DeleteFileW(link_path);
+    const auto created = ::CreateSymbolicLinkW(
+         link_path
+        ,target
+        ,SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
+    );
+    if ( created ) {
+        ::DeleteFileW(link_path);
+    }
+
+    ::DeleteFileW(target);
+
+    return created != 0;
+#endif
+}
+
+std::string_view developer_mode_help() {
+    return
+        "Windows Developer Mode is off.\n"
+        "Carbide needs it to create symbolic links.\n"
+        "\n"
+        "Turn it on in Settings:\n"
+        "  Windows 11: System -> For developers -> Developer Mode\n"
+        "  Windows 10: Update & Security -> For developers -> Developer Mode\n"
+        "\n"
+        "Or open that page with:\n"
+        "  start ms-settings:developers\n"
+    ;
+}
+
 std::optional<std::string> console_read_line() {
 #ifdef _WIN32
     std::ifstream in{"CONIN$"};

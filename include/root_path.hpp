@@ -51,7 +51,7 @@ std::optional<std::string_view> detect_variant_hint(const char *argv0);
 
 void discard_replaced_executable(const char *argv0);
 
-std::expected<void, std::string> ensure_installer_hardlinks(
+std::expected<void, std::string> ensure_installer_links(
     const std::filesystem::path &root
 );
 

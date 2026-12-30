@@ -1474,7 +1474,8 @@ int exec_one(
             std::error_code ec;
             std::filesystem::path src_target;
             const int src_kind = fops::readlink(src, &src_target);
-            if ( ( src_kind == 0 || src_kind == EINVAL )
+            if ( dst_kind == 0
+                && ( src_kind == 0 || src_kind == EINVAL )
                 && std::filesystem::equivalent(src, dst, ec)
                 && !ec ) {
                 return 0;
@@ -1504,7 +1505,7 @@ int exec_one(
                 }
             }
 
-            const int linked = fops::symlink_or_hardlink(src, dst);
+            const int linked = fops::symlink(src, dst);
             commit_shot(snap, created);
             note_errno(linked, detail);
 
@@ -1512,7 +1513,7 @@ int exec_one(
         }
 
         const shot snap = take_shot(prefix, cmd.args[1]);
-        const int rc = fops::symlink_or_hardlink(src, dst);
+        const int rc = fops::symlink(src, dst);
         commit_shot(snap, created);
         note_errno(rc, detail);
 

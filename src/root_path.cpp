@@ -167,7 +167,7 @@ void discard_replaced_executable(const char *argv0) {
     }
 }
 
-std::expected<void, std::string> ensure_installer_hardlinks(
+std::expected<void, std::string> ensure_installer_links(
     const std::filesystem::path &root)
 {
     const auto canonical = root / "carbide-pm.exe";
@@ -187,44 +187,44 @@ std::expected<void, std::string> ensure_installer_hardlinks(
             };
         }
 
-        if ( std::filesystem::exists(link_path, ec) ) {
-            if ( ec ) {
-                return std::unexpected{
-                    "cannot stat " + link_path.string() + ": " + ec.message()
-                };
-            }
-
-            if ( std::filesystem::equivalent(canonical, link_path, ec) ) {
-                continue;
-            }
-
-            std::filesystem::remove(link_path, ec);
-            if ( std::filesystem::exists(link_path, ec) ) {
-                auto retired = link_path;
-                retired += ".old";
-                std::filesystem::remove(retired, ec);
-                ec.clear();
-                std::filesystem::rename(link_path, retired, ec);
-                if ( ec ) {
-                    return std::unexpected{
-                        "cannot replace " + link_path.string() + ": " + ec.message()
-                    };
-                }
-            } else if ( ec ) {
-                return std::unexpected{
-                    "cannot remove " + link_path.string() + ": " + ec.message()
-                };
-            }
-        } else if ( ec ) {
+        std::filesystem::path existing_target;
+        const int present = fops::readlink(link_path, &existing_target);
+        if ( present != 0 && present != ENOENT && present != EINVAL ) {
             return std::unexpected{
-                "cannot stat " + link_path.string() + ": " + ec.message()
+                "cannot stat " + link_path.string() + ": "
+                    + std::generic_category().message(present)
             };
         }
 
-        if ( const int rc = fops::symlink_or_hardlink(canonical, link_path); rc != 0 ) {
+        if ( present == 0
+            && std::filesystem::equivalent(canonical, link_path, ec)
+            && !ec ) {
+            continue;
+        }
+
+        if ( present == 0 || present == EINVAL ) {
+            const int removed = fops::rm(link_path, true);
+            if ( removed != 0 && removed != ENOENT ) {
+                auto retired = link_path;
+                retired += ".old";
+                fops::rm(retired, true);
+                const int moved = fops::mv(link_path, retired, true);
+                if ( moved != 0 ) {
+                    return std::unexpected{
+                        "cannot replace " + link_path.string() + ": "
+                            + std::generic_category().message(moved)
+                    };
+                }
+            }
+        }
+
+        std::error_code rel_ec;
+        const auto target = std::filesystem::relative(canonical, bin, rel_ec);
+        const int rc = fops::symlink(rel_ec ? canonical : target, link_path);
+        if ( rc != 0 ) {
             return std::unexpected{
                 "cannot link " + link_path.string() + ": "
-                    + std::system_category().message(rc)
+                    + std::generic_category().message(rc)
             };
         }
     }

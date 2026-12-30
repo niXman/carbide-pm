@@ -183,8 +183,14 @@ int main(int argc, char **argv) {
         ;
         const bool list_available = view.available.value_or(false);
 
+        if ( !carbide::pm::developer_mode_enabled() ) {
+            std::cerr << carbide::pm::developer_mode_help() << std::endl;
+
+            return EXIT_FAILURE;
+        }
+
         const auto root = carbide::pm::detect_root(argv[0]);
-        if ( const auto links = carbide::pm::ensure_installer_hardlinks(root); !links ) {
+        if ( const auto links = carbide::pm::ensure_installer_links(root); !links ) {
             std::cerr << links.error() << std::endl;
 
             return EXIT_FAILURE;

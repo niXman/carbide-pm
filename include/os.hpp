@@ -60,6 +60,12 @@ void console_write_highlighted(
 
 std::optional<std::string> console_read_line();
 
+// true on non-Windows. on Windows, true when an unprivileged symlink can be created.
+bool developer_mode_enabled();
+
+// printed when Windows Developer Mode is off.
+std::string_view developer_mode_help();
+
 /*************************************************************************************************/
 
 } // namespace carbide::pm
