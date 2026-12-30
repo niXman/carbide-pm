@@ -39,6 +39,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -55,6 +56,8 @@
 #ifdef _WIN32
 #  include <windows.h>
 #  include <winioctl.h>
+#else
+#  include <sys/stat.h>
 #endif
 
 namespace carbide::pm::fops {
@@ -1182,6 +1185,66 @@ int message(std::string_view text) {
     std::cout << text << '\n' << std::flush;
 
     return 0;
+}
+
+int read_identity(const std::filesystem::path &path, file_identity *out) {
+    if ( out == nullptr ) {
+        return EINVAL;
+    }
+
+#ifdef _WIN32
+    const auto native = path.wstring();
+    const auto handle = ::CreateFileW(
+         native.c_str()
+        ,FILE_READ_ATTRIBUTES
+        ,FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+        ,nullptr
+        ,OPEN_EXISTING
+        ,FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+        ,nullptr
+    );
+    if ( handle == INVALID_HANDLE_VALUE ) {
+        const auto code = ::GetLastError();
+        if ( code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND ) {
+            return ENOENT;
+        }
+
+        if ( code == ERROR_ACCESS_DENIED ) {
+            return EACCES;
+        }
+
+        return EIO;
+    }
+
+    BY_HANDLE_FILE_INFORMATION info{};
+    const auto ok = ::GetFileInformationByHandle(handle, &info);
+    const auto code = ::GetLastError();
+    ::CloseHandle(handle);
+    if ( !ok ) {
+        if ( code == ERROR_ACCESS_DENIED ) {
+            return EACCES;
+        }
+
+        return EIO;
+    }
+
+    out->volume = info.dwVolumeSerialNumber;
+    out->index = (static_cast<std::uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+    out->links = info.nNumberOfLinks;
+
+    return 0;
+#else
+    struct ::stat st{};
+    if ( ::lstat(path.c_str(), &st) != 0 ) {
+        return errno;
+    }
+
+    out->volume = static_cast<std::uint64_t>(st.st_dev);
+    out->index = static_cast<std::uint64_t>(st.st_ino);
+    out->links = static_cast<std::uint64_t>(st.st_nlink);
+
+    return 0;
+#endif
 }
 
 int error(std::string_view text, int code) {

@@ -33,6 +33,7 @@
 // DEALINGS IN THE SOFTWARE.
 /*************************************************************************************************/
 
+#include <cstdint>
 #include <filesystem>
 #include <string_view>
 
@@ -71,6 +72,15 @@ int symlink_or_hardlink(
 
 // 0 writes the target. ENOENT if the path is missing. EINVAL if it is not a symlink.
 int readlink(const std::filesystem::path &link_path, std::filesystem::path *target);
+
+// identity of the path itself. a symlink is not followed.
+struct file_identity {
+    std::uint64_t volume;
+    std::uint64_t index;
+    std::uint64_t links;
+};
+
+int read_identity(const std::filesystem::path &path, file_identity *out);
 
 // 0 when the pattern is absent, -1 on error, otherwise the match count.
 // isreg selects an ECMAScript pattern.

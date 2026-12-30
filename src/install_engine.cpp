@@ -57,6 +57,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -2680,25 +2681,25 @@ private:
                 return true;
             }
 
-            if ( !std::filesystem::exists(dest, ec) || ec ) {
+            std::filesystem::path link_target;
+            const int present = fops::readlink(dest, &link_target);
+            if ( present == ENOENT ) {
                 return true;
             }
 
-            const std::filesystem::path copy =
-                hold / ("snap-" + std::to_string(saved->size()));
-            std::filesystem::path link_target;
-            const int kind = fops::readlink(dest, &link_target);
-            const bool directory = kind != 0
-                && std::filesystem::is_directory(dest, ec)
-                && !ec
-            ;
-            if ( fops::cp(dest, copy, false, directory) != 0 ) {
+            if ( present != 0 && present != EINVAL ) {
                 *error = "cannot snapshot " + std::string{rel};
 
                 return false;
             }
 
-            saved->push_back(path_snapshot{dest, copy});
+            const std::filesystem::path copy =
+                hold / ("snap-" + std::to_string(saved->size()));
+            if ( snapshot_path(dest, copy, saved) != 0 ) {
+                *error = "cannot snapshot " + std::string{rel};
+
+                return false;
+            }
 
             return true;
         };
@@ -2777,8 +2778,7 @@ private:
                 continue;
             }
 
-            std::error_code ec;
-            std::filesystem::remove(dest, ec);
+            fops::rm(dest, true);
             auto dir = dest.parent_path();
             while ( dir != tree_n && !dir.empty() ) {
                 const auto dir_n = dir.lexically_normal();
@@ -2790,7 +2790,7 @@ private:
                     break;
                 }
 
-                std::filesystem::remove(dir_n, ec);
+                fops::rm(dir_n, true);
                 dir = dir.parent_path();
             }
         }
@@ -2825,7 +2825,10 @@ private:
     {
         std::error_code ec;
         std::filesystem::current_path(m_root, ec);
-        restore_snapshots(saved);
+        if ( const int restored = restore_snapshots(saved); restored != 0 ) {
+            *error += "\nrollback failed: cannot restore a saved path";
+        }
+
         remove_created_paths(created);
 
         std::vector<std::string_view> views;
@@ -3183,7 +3186,14 @@ private:
         }
 
         auto restore_replaced = [&]() {
-            restore_snapshots(replaced_saved);
+            if ( restore_snapshots(replaced_saved) != 0 ) {
+                if ( !unpack_error.empty() ) {
+                    unpack_error += '\n';
+                }
+
+                unpack_error += "rollback failed: cannot restore a saved path";
+            }
+
             std::filesystem::remove_all(replaced, replaced_ec);
         };
 
@@ -3764,9 +3774,8 @@ private:
                 continue;
             }
 
-            std::error_code ec;
             const auto sz = regular_file_size(dest);
-            std::filesystem::remove(dest, ec);
+            fops::rm(dest, true);
 
             if ( on_removed ) {
                 on_removed(sz);
@@ -3783,7 +3792,7 @@ private:
                     break;
                 }
 
-                std::filesystem::remove(dir_n, ec);
+                fops::rm(dir_n, true);
                 dir = dir.parent_path();
             }
         }

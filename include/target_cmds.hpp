@@ -34,6 +34,8 @@
 
 #include "string_hash.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -58,11 +60,24 @@ void collect_link_destinations(
     ,std::vector<std::string> *out
 );
 
-// a file copied aside before replace or mv.
+// a path copied aside before it is replaced or removed.
 struct path_snapshot {
     std::filesystem::path original;
     std::filesystem::path saved;
+    std::uint64_t volume = 0;
+    std::uint64_t index = 0;
+    std::size_t hardlink_of = 0;
+    bool has_identity = false;
+    bool hardlink = false;
 };
+
+// copy original to saved. a symlink stays a symlink. a later name of the same
+// hardlinked file is stored as a hardlink to the earlier saved copy.
+int snapshot_path(
+     const std::filesystem::path &original
+    ,const std::filesystem::path &saved
+    ,std::vector<path_snapshot> *out
+);
 
 // cwd becomes prefix for the lines, then installer_dir.
 // created receives absolute paths that did not exist before a command.
@@ -83,7 +98,8 @@ int run_target_commands(
 
 void remove_created_paths(const std::vector<std::filesystem::path> &created);
 
-void restore_snapshots(const std::vector<path_snapshot> &saved);
+// 0 when every saved path is back. otherwise the first error.
+int restore_snapshots(const std::vector<path_snapshot> &saved);
 
 /*************************************************************************************************/
 

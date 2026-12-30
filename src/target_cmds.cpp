@@ -768,8 +768,8 @@ std::filesystem::path first_missing(const std::filesystem::path &prefix, std::st
             return;
         }
 
-        std::error_code ec;
-        if ( !std::filesystem::exists(cur, ec) || ec ) {
+        std::filesystem::path target;
+        if ( fops::readlink(cur, &target) == ENOENT ) {
             missing = cur;
         }
     };
@@ -789,13 +789,18 @@ std::filesystem::path first_missing(const std::filesystem::path &prefix, std::st
 
 void collect_tree(const std::filesystem::path &root, std::vector<std::filesystem::path> *out) {
     std::error_code ec;
-    if ( !std::filesystem::exists(root, ec) || ec ) {
+    std::filesystem::path target;
+    const int kind = fops::readlink(root, &target);
+    if ( kind == ENOENT ) {
+        return;
+    }
+
+    if ( kind != 0 && kind != EINVAL ) {
         return;
     }
 
     out->push_back(root);
-    std::filesystem::path target;
-    if ( fops::readlink(root, &target) == 0 ) {
+    if ( kind == 0 ) {
         return;
     }
 
@@ -974,11 +979,19 @@ int save_existing(
     }
 
     const std::filesystem::path abs = prefix / std::filesystem::path{std::string{rel}};
-    std::error_code ec;
-    if ( !std::filesystem::exists(abs, ec) || ec ) {
+    std::filesystem::path link_target;
+    const int present = fops::readlink(abs, &link_target);
+    if ( present == ENOENT ) {
         return 0;
     }
 
+    if ( present != 0 && present != EINVAL ) {
+        *detail = "cannot snapshot the path";
+
+        return present;
+    }
+
+    std::error_code ec;
     std::filesystem::create_directories(*keep->hold, ec);
     if ( ec ) {
         *detail = "cannot snapshot the path";
@@ -988,17 +1001,12 @@ int save_existing(
 
     const std::filesystem::path dest =
         *keep->hold / ("snap-" + std::to_string(keep->saved->size()));
-    std::filesystem::path link_target;
-    const int kind = fops::readlink(abs, &link_target);
-    const bool directory = kind != 0 && std::filesystem::is_directory(abs, ec) && !ec;
-    const int rc = fops::cp(abs, dest, false, directory);
+    const int rc = snapshot_path(abs, dest, keep->saved);
     if ( rc != 0 ) {
         *detail = "cannot snapshot the path";
 
         return rc;
     }
-
-    keep->saved->push_back(path_snapshot{abs, dest});
 
     return 0;
 }
@@ -1454,15 +1462,21 @@ int exec_one(
 
         const auto src = full(cmd.args[0]);
         const auto dst = full(cmd.args[1]);
-        std::error_code ec;
-        if ( std::filesystem::exists(dst, ec) ) {
-            if ( ec ) {
-                return ec.value();
-            }
+        std::filesystem::path dst_target;
+        const int dst_kind = fops::readlink(dst, &dst_target);
+        if ( dst_kind != 0 && dst_kind != ENOENT && dst_kind != EINVAL ) {
+            note_errno(dst_kind, detail);
 
-            if ( std::filesystem::exists(src, ec)
-                && std::filesystem::equivalent(src, dst, ec) )
-            {
+            return dst_kind;
+        }
+
+        if ( dst_kind == 0 || dst_kind == EINVAL ) {
+            std::error_code ec;
+            std::filesystem::path src_target;
+            const int src_kind = fops::readlink(src, &src_target);
+            if ( ( src_kind == 0 || src_kind == EINVAL )
+                && std::filesystem::equivalent(src, dst, ec)
+                && !ec ) {
                 return 0;
             }
 
@@ -1472,6 +1486,11 @@ int exec_one(
                 return EEXIST;
             }
 
+            if ( const int saved = save_existing(prefix, cmd.args[1], keep, detail); saved != 0 ) {
+                return saved;
+            }
+
+            const shot snap = take_shot(prefix, cmd.args[1]);
             int rc = fops::rm(dst, true);
             if ( rc != 0 && rc != ENOENT ) {
                 auto retired = dst;
@@ -1484,8 +1503,12 @@ int exec_one(
                     return rc;
                 }
             }
-        } else if ( ec ) {
-            return ec.value();
+
+            const int linked = fops::symlink_or_hardlink(src, dst);
+            commit_shot(snap, created);
+            note_errno(linked, detail);
+
+            return linked;
         }
 
         const shot snap = take_shot(prefix, cmd.args[1]);
@@ -1681,41 +1704,180 @@ int run_target_commands(
     return 0;
 }
 
-void restore_snapshots(const std::vector<path_snapshot> &saved) {
-    for ( const auto &item: saved ) {
-        std::error_code ec;
-        if ( std::filesystem::exists(item.original, ec) && !ec ) {
-            std::filesystem::path link_target;
-            const int kind = fops::readlink(item.original, &link_target);
-            const bool directory = kind != 0
-                && std::filesystem::is_directory(item.original, ec)
-                && !ec
+int snapshot_path(
+     const std::filesystem::path &original
+    ,const std::filesystem::path &saved
+    ,std::vector<path_snapshot> *out)
+{
+    if ( out == nullptr ) {
+        return EINVAL;
+    }
+
+    path_snapshot item;
+    item.original = original;
+    item.saved = saved;
+
+    std::filesystem::path target;
+    const int kind = fops::readlink(original, &target);
+    if ( kind == ENOENT ) {
+        return ENOENT;
+    }
+
+    if ( kind == 0 ) {
+        const int rc = fops::symlink(target, saved);
+        if ( rc != 0 ) {
+            return rc;
+        }
+
+        out->push_back(std::move(item));
+
+        return 0;
+    }
+
+    if ( kind != EINVAL ) {
+        return kind;
+    }
+
+    std::error_code ec;
+    if ( std::filesystem::is_directory(original, ec) ) {
+        const int rc = fops::cp(original, saved, false, true);
+        if ( rc != 0 ) {
+            remove_matching(saved, true, true, std::vector<std::string_view>{"*"});
+
+            return rc;
+        }
+
+        out->push_back(std::move(item));
+
+        return 0;
+    }
+
+    if ( ec ) {
+        return ec.value();
+    }
+
+    fops::file_identity id;
+    const int id_rc = fops::read_identity(original, &id);
+    if ( id_rc == 0 ) {
+        item.volume = id.volume;
+        item.index = id.index;
+        item.has_identity = true;
+        if ( id.links > 1 ) {
+            for ( std::size_t i = 0; i < out->size(); ++i ) {
+                const auto &prev = (*out)[i];
+                if ( !prev.has_identity || prev.hardlink ) {
+                    continue;
+                }
+
+                if ( prev.volume != id.volume || prev.index != id.index ) {
+                    continue;
+                }
+
+                const int rc = fops::hardlink(prev.saved, saved);
+                if ( rc != 0 ) {
+                    return rc;
+                }
+
+                item.hardlink = true;
+                item.hardlink_of = i;
+                out->push_back(std::move(item));
+
+                return 0;
+            }
+        }
+    }
+
+    const int rc = fops::cp(original, saved, false, false);
+    if ( rc != 0 ) {
+        return rc;
+    }
+
+    out->push_back(std::move(item));
+
+    return 0;
+}
+
+int restore_snapshots(const std::vector<path_snapshot> &saved) {
+    for ( std::size_t i = 0; i < saved.size(); ++i ) {
+        const auto &item = saved[i];
+        std::filesystem::path link_target;
+        const int present = fops::readlink(item.original, &link_target);
+        if ( present != ENOENT ) {
+            if ( present != 0 && present != EINVAL ) {
+                return present;
+            }
+
+            std::error_code dir_ec;
+            const bool directory = present == EINVAL
+                && std::filesystem::is_directory(item.original, dir_ec)
+                && !dir_ec
             ;
             if ( directory ) {
-                remove_matching(
+                const int removed = remove_matching(
                      item.original
                     ,true
                     ,true
                     ,std::vector<std::string_view>{"*"}
                 );
+                if ( removed != 0 ) {
+                    return removed;
+                }
             } else {
-                fops::rm(item.original, true);
+                const int removed = fops::rm(item.original, true);
+                if ( removed != 0 ) {
+                    return removed;
+                }
             }
         }
 
-        std::filesystem::path link_target;
-        const int kind = fops::readlink(item.saved, &link_target);
-        const bool directory = kind != 0
-            && std::filesystem::is_directory(item.saved, ec)
-            && !ec
-        ;
+        std::error_code ec;
         std::filesystem::create_directories(item.original.parent_path(), ec);
-        if ( directory ) {
-            fops::cp(item.saved, item.original, true, true);
-        } else {
-            fops::cp(item.saved, item.original, true);
+        if ( ec ) {
+            return ec.value();
+        }
+
+        if ( item.hardlink ) {
+            if ( item.hardlink_of >= i ) {
+                return EINVAL;
+            }
+
+            const int rc = fops::hardlink(saved[item.hardlink_of].original, item.original);
+            if ( rc != 0 ) {
+                return rc;
+            }
+
+            continue;
+        }
+
+        const int kind = fops::readlink(item.saved, &link_target);
+        if ( kind == 0 ) {
+            const int rc = fops::symlink(link_target, item.original);
+            if ( rc != 0 ) {
+                return rc;
+            }
+
+            continue;
+        }
+
+        if ( kind != EINVAL ) {
+            return kind;
+        }
+
+        const bool directory = std::filesystem::is_directory(item.saved, ec) && !ec;
+        if ( ec ) {
+            return ec.value();
+        }
+
+        const int rc = directory
+            ? fops::cp(item.saved, item.original, true, true)
+            : fops::cp(item.saved, item.original, true)
+        ;
+        if ( rc != 0 ) {
+            return rc;
         }
     }
+
+    return 0;
 }
 
 void remove_created_paths(const std::vector<std::filesystem::path> &created) {
